@@ -1,3 +1,4 @@
+import { recoverVisualizationFiles } from "@/lib/visualization-files";
 import fs from "node:fs";
 import path from "node:path";
 import Database from "better-sqlite3";
@@ -20,6 +21,7 @@ function createDatabase() {
   fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
   const sqlite = new Database(DB_PATH);
   sqlite.pragma("journal_mode = WAL");
+  sqlite.pragma("synchronous = FULL");
   sqlite.pragma("foreign_keys = ON");
   sqlite.pragma("busy_timeout = 5000");
   const orm = drizzle(sqlite, { schema });
@@ -193,6 +195,8 @@ export function migrateDatabase(sqlite: Database.Database) {
       .prepare("PRAGMA table_info(items)")
       .all() as Array<{ name: string }>;
     const itemColumnDefinitions = [
+      ["visualization_file", "TEXT"],
+      ["visualization_requested", "INTEGER NOT NULL DEFAULT 0"],
       ["interest_status", "TEXT NOT NULL DEFAULT 'unclassified'"],
       ["interest_reason", "TEXT"],
       ["interest_model", "TEXT"],
@@ -216,6 +220,7 @@ export function migrateDatabase(sqlite: Database.Database) {
     }
 
     sqlite.exec(`
+    CREATE UNIQUE INDEX IF NOT EXISTS items_visualization_file_idx ON items(visualization_file) WHERE visualization_file IS NOT NULL;
     CREATE INDEX IF NOT EXISTS items_interest_status_idx
     ON items(interest_status, resolved_at, interest_prompt_version)
   `);
@@ -349,6 +354,7 @@ function initializeSchema() {
   const instance = getInstance();
   if (instance.initialized) return;
   migrateDatabase(instance.sqlite);
+  recoverVisualizationFiles(instance.sqlite);
   instance.initialized = true;
 }
 

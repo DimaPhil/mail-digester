@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { visualizationSchema } from "@/lib/visualization";
 import { ingestSchema } from "@/lib/api/ingest";
 import { API_KEY_SCOPES, DEFAULT_KEY_SCOPES } from "@/lib/api/key-scopes";
 
@@ -46,7 +47,7 @@ const itemStateQuery = z
 type Operation = {
   id: string;
   command: string;
-  method: "GET" | "POST";
+  method: "GET" | "POST" | "PUT";
   path: string;
   summary: string;
   scope?: (typeof API_KEY_SCOPES)[number];
@@ -119,6 +120,27 @@ export const API_OPERATIONS: Operation[] = [
       ? { query: itemStateQuery }
       : {}),
   })),
+  {
+    id: "item-visualization",
+    command: "item visualization",
+    method: "PUT",
+    path: "/api/items/{id}/visualization",
+    summary: "Upload or replace an article visualization",
+    scope: "ingest",
+    params: itemId,
+    body: visualizationSchema,
+  },
+  {
+    id: "item-visualization-request",
+    command: "item visualization-request",
+    method: "PUT",
+    path: "/api/items/{id}/visualization-request",
+    summary: "Select or deselect an article for visualization",
+    scope: "items",
+    browser: true,
+    params: itemId,
+    body: z.object({ requested: z.boolean() }).strict(),
+  },
   {
     id: "item-preference",
     command: "item preference",

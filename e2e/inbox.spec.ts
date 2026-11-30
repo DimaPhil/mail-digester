@@ -461,6 +461,7 @@ test("large libraries render bounded pages and search the entire archive", async
       items: Array.from({ length: 7623 }, (_, index) => ({
         ...item,
         id: 100000 + index,
+        visualizationRequested: index === 51 || index === 7622,
         title: `Synthetic performance story ${index}`,
         itemKind: "editorial",
         resolvedAt: null,
@@ -478,6 +479,14 @@ test("large libraries render bounded pages and search the entire archive", async
   await expect(pages).toContainText("1–50 of 1062");
   await pages.getByRole("button", { name: "Next", exact: true }).click();
   await expect(pages).toContainText("51–100 of 1062");
+  const requests = page.getByText("Visualization requests (2)", {
+    exact: true,
+  });
+  await requests.click();
+  await expect(
+    page.getByLabel("Agent prompt for all requested stories"),
+  ).toHaveValue(/Item IDs: 100051, 107622\./);
+  await requests.click();
   await page.getByRole("button", { name: "Archive", exact: true }).click();
   await expect(page.locator("article")).toHaveCount(50);
   await expect(pages).toContainText("1–50 of 6561");
@@ -769,4 +778,89 @@ test("one-click feedback and Done, persisted choices, neutral popover, and faile
     readingState: "archived",
   });
   expect(libraryRequests).toBe(0);
+});
+
+test("visualization requests survive reload, export selected IDs and open the completed page", async ({
+  page,
+  request,
+  context,
+}) => {
+  const title = "Visualization workflow fixture";
+  const response = await request.post("/api/v1/ingest", {
+    headers: ingestHeaders,
+    data: {
+      source: fixtures[0].source,
+      message: {
+        id: "visualization-workflow",
+        subject: title,
+        receivedAt: "2026-10-09T08:00:00Z",
+      },
+      items: [
+        {
+          id: "visual-story",
+          title,
+          description: "A short source.",
+          interestStatus: "interesting",
+        },
+      ],
+    },
+  });
+  expect(response.ok()).toBe(true);
+  await page.goto("/");
+  const card = page
+    .locator("article")
+    .filter({ has: page.getByRole("heading", { name: title }) });
+  const toggle = card.getByRole("button", {
+    name: `Request visualization: ${title}`,
+  });
+  await page.route(
+    "**/visualization-request",
+    (route) => route.fulfill({ status: 503 }),
+    { times: 1 },
+  );
+  await toggle.click();
+  await expect(page.getByRole("main").getByRole("alert")).toContainText(
+    "Could not save",
+  );
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
+  const marking = page.waitForResponse("**/visualization-request");
+  await toggle.click();
+  const { item } = await (await marking).json();
+  await page.reload();
+  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  await page.getByLabel("Search reading").fill("hide all requested cards");
+  await page.getByText("Visualization requests (1)", { exact: true }).click();
+  const prompt = page.getByRole("textbox", {
+    name: "Agent prompt for all requested stories",
+  });
+  await expect(prompt).toHaveValue(new RegExp(`Item IDs: ${item.id}\\.`));
+  await expect(prompt).toHaveValue(/mail-digester item visualization --id/);
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.getByRole("button", { name: "Copy agent prompt" }).click();
+  await expect(page.getByRole("status")).toHaveText("Prompt copied.");
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+    await prompt.inputValue(),
+  );
+  await page.getByLabel("Search reading").fill("");
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
+  await expect(
+    page.getByText("Visualization requests (1)", { exact: true }),
+  ).toHaveCount(0);
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  const uploaded = await request.put(`/api/items/${item.id}/visualization`, {
+    headers: ingestHeaders,
+    data: {
+      html: "<!doctype html><title>Source</title><h1>Visualized article</h1>",
+    },
+  });
+  expect(uploaded.ok()).toBe(true);
+  await page.getByRole("button", { name: "Refresh library" }).click();
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
+  const tabOpened = page.waitForEvent("popup");
+  await card.getByRole("link", { name: "Open visualization" }).click();
+  await expect(
+    (await tabOpened).getByRole("heading", { name: "Visualized article" }),
+  ).toBeVisible();
 });

@@ -21,7 +21,12 @@ describe("CLI safety and skill installation", () => {
       );
       const checker = path.resolve("scripts/check-api-cli.mjs");
       const run = () => exec(process.execPath, [checker], { cwd: dir });
-      expect((await run()).stdout).toContain("15 active operations");
+      const { operations } = JSON.parse(
+        fs.readFileSync("contracts/operations.json", "utf8"),
+      );
+      expect((await run()).stdout).toContain(
+        `${operations.length} active operations`,
+      );
       const newRoute = path.join(dir, "app/api/forgotten/route.js");
       fs.mkdirSync(path.dirname(newRoute));
       fs.writeFileSync(

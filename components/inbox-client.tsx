@@ -9,6 +9,7 @@ import {
   Circle,
   Inbox,
   MoreHorizontal,
+  PanelsTopLeft,
   RefreshCw,
   Search,
   Settings,
@@ -16,6 +17,7 @@ import {
   ThumbsUp,
   Undo2,
 } from "lucide-react";
+import { VisualizationPrompt } from "./visualization-prompt";
 import type { InboxPayload } from "@/lib/inbox/types";
 type ReadingItem = InboxPayload["emails"][number]["items"][number];
 const pageSize = 50;
@@ -160,13 +162,20 @@ export function InboxClient({ initialData }: { initialData: InboxPayload }) {
         ? "?compact=1"
         : "";
       const r = await fetch(`/api/items/${item.id}/${name}${compact}`, {
-        method: "POST",
+        method: name === "visualization-request" ? "PUT" : "POST",
         headers: { "Content-Type": "application/json" },
         body: body ? JSON.stringify(body) : undefined,
       });
       if (!r.ok)
         throw new Error("Could not save this action. Please try again.");
-      if (["resolve", "unresolve", "preference"].includes(name)) {
+      if (
+        [
+          "resolve",
+          "unresolve",
+          "preference",
+          "visualization-request",
+        ].includes(name)
+      ) {
         const result = await r.json();
         if (result.item?.id !== item.id)
           throw new Error(
@@ -378,6 +387,10 @@ export function InboxClient({ initialData }: { initialData: InboxPayload }) {
               />
             </label>
           </div>
+          <VisualizationPrompt
+            items={all.filter((item) => item.visualizationRequested)}
+            disabled={busy !== null || refreshing}
+          />
           {error && (
             <div className="error-message" role="alert">
               {error}
@@ -458,6 +471,40 @@ export function InboxClient({ initialData }: { initialData: InboxPayload }) {
                     ) : (
                       <span className="muted">Newsletter</span>
                     )}
+                    {item.visualizationUrl && (
+                      <a
+                        href={item.visualizationUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        Open visualization <ArrowUpRight size={16} />
+                      </a>
+                    )}
+                    <button
+                      className="text-button visualization-toggle"
+                      aria-label={`Request visualization: ${item.title}`}
+                      aria-pressed={item.visualizationRequested}
+                      title={
+                        item.visualizationRequested
+                          ? "Cancel visualization request"
+                          : item.visualizationUrl
+                            ? "Request a new visualization"
+                            : "Request visualization"
+                      }
+                      disabled={busy !== null}
+                      onClick={() =>
+                        action(item, "visualization-request", {
+                          requested: !item.visualizationRequested,
+                        })
+                      }
+                    >
+                      <PanelsTopLeft size={14} />
+                      {item.visualizationRequested
+                        ? "Requested"
+                        : item.visualizationUrl
+                          ? "Request update"
+                          : "Request visualization"}
+                    </button>
                     {item.readTimeText && (
                       <span className="read-time">{item.readTimeText}</span>
                     )}

@@ -44,6 +44,12 @@ export const items = sqliteTable(
     emailId: integer("email_id")
       .notNull()
       .references(() => emails.id, { onDelete: "cascade" }),
+    visualizationFile: text("visualization_file"),
+    visualizationRequested: integer("visualization_requested", {
+      mode: "boolean",
+    })
+      .notNull()
+      .default(false),
     sourceItemId: text("source_item_id").notNull(),
     section: text("section").notNull(),
     position: integer("position").notNull(),

@@ -6,8 +6,10 @@ Use the [README setup](../README.md#local-setup) for credentials and runtime req
 
 - Use Node 24, persistent SQLite storage writable by container UID 1000, and Tailscale Serve HTTPS for remote access. The reader has no app login; restrict reachability to trusted tailnet users/devices.
 - Compose binds `127.0.0.1:4001` and mounts `./data:/app/data`. Locate the existing database before starting over an old deployment; an empty directory is not proof that no prior data exists.
-- Set `MAIL_DIGESTER_PUBLIC_ORIGIN` to the Tailscale HTTPS origin. Forward Authorization and Host through the proxy, disable private-response caching, and use a body limit that allows the API's 512,000 bytes.
+- Set `MAIL_DIGESTER_PUBLIC_ORIGIN` to the Tailscale HTTPS origin. Forward Authorization and Host through the proxy, disable private-response caching, and allow request bodies up to 24 MiB for visualization uploads.
 - Store databases, backups, payloads, and ingestion checkpoints privately, outside the source checkout. The service does not retrieve mail or schedule ingestion.
+
+Visualizations reside next to the SQLite file in `<database-path>.visualizations/` on the same persistent bind mount. Compose uses host free space for this mount. Check the actual filesystem with `df -h ./data` and budget up to 8 MiB per saved page, plus temporary space for replacements. Uploads reserve 64 MiB of free space for the database. A 507 leaves the previous visualization in place. Free space or expand the host volume before retrying. The server reclaims interrupted uploads and superseded files on startup.
 
 Existing `MAIL_DIGESTER_INGEST_TOKEN` and `MAIL_DIGESTER_FEEDBACK_TOKEN` values are imported once into the database with their original individual permissions. They must be distinct and at least 16 characters when set. Empty values are allowed on fresh installations: create keys in Admin settings. After import, deleting/changing environment variables does not revoke or replace keys; manage them in Admin settings. Revocation survives restarts even while an old environment value remains configured. Backups now include key hashes and revocation history; protect them as credential data. Restore can undo later revocations, so reconcile key status before reconnecting API clients after rollback.
 
@@ -32,6 +34,8 @@ node --import tsx scripts/migrate-db.ts \
   /private/backups/before-api-reader.sqlite \
   /private/staging/api-reader.sqlite
 ```
+
+Keep writes paused until the database and its referenced visualization files have both been copied and verified. The backup command copies current HTML files into the destination’s sibling `<database-path>.visualizations/` directory and checks their bytes. Move both the verified database and that directory together during cutover and restore. Preserve UID 1000 write access on the deployment volume.
 
 Backup refuses an existing destination, creates a 0600 file, checks integrity, and compares all user-table values. Migration verifies the copy before and after adding schema. Every original value and row count must match; extra tables/columns are allowed. Stop on any failure. Do not ingest or read against the candidate until comparison is complete. A JSONL export is not a full backup; do not use `drizzle-kit push` to migrate existing data.
 

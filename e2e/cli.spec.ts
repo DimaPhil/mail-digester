@@ -72,7 +72,22 @@ test("CLI executes every active REST operation, persists login, and records agen
         },
       ],
     };
-    const imported = run("ingest", ["--file", "-"], JSON.stringify(payload));
+    const pagePath = path.join(home, "index.html");
+    fs.mkdirSync(path.join(home, "assets"));
+    fs.writeFileSync(
+      path.join(home, "assets/figure.svg"),
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle r="4"/></svg>',
+    );
+    fs.writeFileSync(
+      pagePath,
+      '<!doctype html><h1>Initial figure</h1><img alt="Figure" src="assets/figure.svg">',
+    );
+    const attach = ["--visualization", "cli-story=" + pagePath];
+    const imported = run(
+      "ingest",
+      ["--file", "-", ...attach],
+      JSON.stringify(payload),
+    );
     expect(imported.createdItems).toBe(1);
     expect(
       run("ingest", [
@@ -82,12 +97,46 @@ test("CLI executes every active REST operation, persists login, and records agen
         JSON.stringify(payload.message),
         "--items",
         JSON.stringify(payload.items),
+        ...attach,
       ]).createdItems,
     ).toBe(0);
     const id = String(imported.items[0].internalId);
     const importedItem = run("inbox")
       .emails.flatMap((email: { items: { id: number }[] }) => email.items)
       .find((item: { id: number }) => item.id === Number(id));
+    expect(importedItem.visualizationRequested).toBe(false);
+    const initial = await request.get(importedItem.visualizationUrl);
+    expect(initial.ok()).toBe(true);
+    expect(await initial.text()).toContain("data:image/svg+xml;base64,");
+    expect(
+      run("item visualization-request", ["--id", id, "--requested", "true"])
+        .item.visualizationRequested,
+    ).toBe(true);
+    fs.writeFileSync(pagePath, "<!doctype html><h1>Revised figure</h1>");
+    expect(
+      run("item visualization", ["--id", id, "--page", pagePath]).item,
+    ).toMatchObject({
+      id: Number(id),
+      visualizationUrl: importedItem.visualizationUrl,
+      visualizationRequested: false,
+    });
+    const revised = await request.get(importedItem.visualizationUrl);
+    expect(await revised.text()).toContain("Revised figure");
+    expect(
+      (
+        await request.put(`/api/items/${id}/visualization`, {
+          data: { html: "unauthorized" },
+        })
+      ).status(),
+    ).toBe(401);
+    expect(
+      (
+        await request.put(`/api/items/${id}/visualization-request`, {
+          headers: { origin: "https://other.example" },
+          data: { requested: false },
+        })
+      ).status(),
+    ).toBe(403);
     expect(importedItem).toMatchObject({
       interestStatus: "not_interesting",
       interestReason: "Synthetic uploader decision",

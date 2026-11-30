@@ -5,6 +5,9 @@ import { getSqlite } from "@/lib/db";
 import { canonicalizeUrl } from "@/lib/content/url";
 import { safeExternalUrl } from "@/lib/content/safety";
 
+import { visualizationSchema } from "@/lib/visualization";
+import { withVisualizationWrites } from "@/lib/visualization-files";
+
 const id = z
   .string()
   .trim()
@@ -68,6 +71,7 @@ export const ingestSchema = z
             kind: z
               .enum(["editorial", "sponsor", "discussion", "other"])
               .default("editorial"),
+            visualization: visualizationSchema.optional(),
             collections: z
               .array(
                 z
@@ -118,79 +122,48 @@ const hash = (v: unknown) =>
 
 export function ingest(input: IngestInput) {
   const db = getSqlite();
-  return db
-    .transaction(() => {
-      const source = db
-        .prepare("SELECT label FROM ingestion_sources WHERE source_id = ?")
-        .get(input.source.id) as { label: string } | undefined;
-      if (source && source.label !== input.source.label)
-        throw new IngestConflict(
-          "Source label differs; keep the original label",
-        );
-      db.prepare("INSERT OR IGNORE INTO ingestion_sources VALUES (?, ?)").run(
-        input.source.id,
-        input.source.label,
+  return withVisualizationWrites(db, (saveVisualization) => {
+    const source = db
+      .prepare("SELECT label FROM ingestion_sources WHERE source_id = ?")
+      .get(input.source.id) as { label: string } | undefined;
+    if (source && source.label !== input.source.label)
+      throw new IngestConflict("Source label differs; keep the original label");
+    db.prepare("INSERT OR IGNORE INTO ingestion_sources VALUES (?, ?)").run(
+      input.source.id,
+      input.source.label,
+    );
+    const metadataHash = hash(input.message);
+    const existing = db
+      .prepare(
+        "SELECT email_id, metadata_hash FROM ingestion_messages WHERE source_id = ? AND message_id = ?",
+      )
+      .get(input.source.id, input.message.id) as
+      | { email_id: number; metadata_hash: string }
+      | undefined;
+    if (existing && existing.metadata_hash !== metadataHash)
+      throw new IngestConflict(
+        "Message metadata differs from the stored message",
       );
-      const metadataHash = hash(input.message);
-      const existing = db
+    let emailId = existing?.email_id;
+    const timestamp = Date.now();
+    if (!emailId && input.message.origin) {
+      const origin = input.message.origin;
+      const legacy = db
         .prepare(
-          "SELECT email_id, metadata_hash FROM ingestion_messages WHERE source_id = ? AND message_id = ?",
+          "SELECT id FROM emails WHERE provider = ? AND provider_message_id = ?",
         )
-        .get(input.source.id, input.message.id) as
-        | { email_id: number; metadata_hash: string }
-        | undefined;
-      if (existing && existing.metadata_hash !== metadataHash)
-        throw new IngestConflict(
-          "Message metadata differs from the stored message",
-        );
-      let emailId = existing?.email_id;
-      const timestamp = Date.now();
-      if (!emailId && input.message.origin) {
-        const origin = input.message.origin;
-        const legacy = db
+        .get(origin.provider, origin.messageId) as { id: number } | undefined;
+      if (legacy) {
+        emailId = legacy.id;
+        const mapping = db
           .prepare(
-            "SELECT id FROM emails WHERE provider = ? AND provider_message_id = ?",
+            "SELECT source_id, message_id FROM ingestion_messages WHERE email_id = ?",
           )
-          .get(origin.provider, origin.messageId) as { id: number } | undefined;
-        if (legacy) {
-          emailId = legacy.id;
-          const mapping = db
-            .prepare(
-              "SELECT source_id, message_id FROM ingestion_messages WHERE email_id = ?",
-            )
-            .get(emailId);
-          if (mapping)
-            throw new IngestConflict(
-              "Legacy message is already mapped to another ingestion identity",
-            );
-          db.prepare("INSERT INTO ingestion_messages VALUES (?, ?, ?, ?)").run(
-            input.source.id,
-            input.message.id,
-            emailId,
-            metadataHash,
+          .get(emailId);
+        if (mapping)
+          throw new IngestConflict(
+            "Legacy message is already mapped to another ingestion identity",
           );
-        }
-      }
-      if (!emailId) {
-        // Dedicated provider namespace cannot collide with preserved Gmail IDs.
-        const row = db
-          .prepare(
-            `INSERT INTO emails (provider, provider_message_id, source_family, source_variant, sender_name, sender_email, subject, snippet, received_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          )
-          .run(
-            `api:${input.source.id}`,
-            input.message.id,
-            input.source.id,
-            input.source.label,
-            input.message.senderName,
-            input.message.senderEmail,
-            input.message.subject,
-            input.message.description,
-            Date.parse(input.message.receivedAt),
-            timestamp,
-            timestamp,
-          );
-        emailId = Number(row.lastInsertRowid);
         db.prepare("INSERT INTO ingestion_messages VALUES (?, ?, ?, ?)").run(
           input.source.id,
           input.message.id,
@@ -198,142 +171,167 @@ export function ingest(input: IngestInput) {
           metadataHash,
         );
       }
-      let created = 0;
-      const result = input.items.map((item) => {
-        const contentHash = hash(item);
-        const old = db
+    }
+    if (!emailId) {
+      // Dedicated provider namespace cannot collide with preserved Gmail IDs.
+      const row = db
+        .prepare(
+          `INSERT INTO emails (provider, provider_message_id, source_family, source_variant, sender_name, sender_email, subject, snippet, received_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          `api:${input.source.id}`,
+          input.message.id,
+          input.source.id,
+          input.source.label,
+          input.message.senderName,
+          input.message.senderEmail,
+          input.message.subject,
+          input.message.description,
+          Date.parse(input.message.receivedAt),
+          timestamp,
+          timestamp,
+        );
+      emailId = Number(row.lastInsertRowid);
+      db.prepare("INSERT INTO ingestion_messages VALUES (?, ?, ?, ?)").run(
+        input.source.id,
+        input.message.id,
+        emailId,
+        metadataHash,
+      );
+    }
+    let created = 0;
+    const result = input.items.map((item) => {
+      const contentHash = hash(item);
+      const old = db
+        .prepare(
+          "SELECT internal_item_id, content_hash FROM ingestion_items WHERE source_id = ? AND message_id = ? AND item_id = ?",
+        )
+        .get(input.source.id, input.message.id, item.id) as
+        | { internal_item_id: number; content_hash: string }
+        | undefined;
+      if (old) {
+        if (old.content_hash !== contentHash)
+          throw new IngestConflict("Item content differs from the stored item");
+        return {
+          id: item.id,
+          internalId: old.internal_item_id,
+          created: false,
+        };
+      }
+      if (item.legacyItemId) {
+        const legacy = db
           .prepare(
-            "SELECT internal_item_id, content_hash FROM ingestion_items WHERE source_id = ? AND message_id = ? AND item_id = ?",
+            "SELECT id, tracked_url, canonical_url, final_url FROM items WHERE id = ? AND email_id = ?",
           )
-          .get(input.source.id, input.message.id, item.id) as
-          | { internal_item_id: number; content_hash: string }
+          .get(item.legacyItemId, emailId) as
+          | {
+              id: number;
+              tracked_url: string;
+              canonical_url: string | null;
+              final_url: string | null;
+            }
           | undefined;
-        if (old) {
-          if (old.content_hash !== contentHash)
-            throw new IngestConflict(
-              "Item content differs from the stored item",
-            );
-          return {
-            id: item.id,
-            internalId: old.internal_item_id,
-            created: false,
-          };
-        }
-        if (item.legacyItemId) {
-          const legacy = db
-            .prepare(
-              "SELECT id, tracked_url, canonical_url, final_url FROM items WHERE id = ? AND email_id = ?",
-            )
-            .get(item.legacyItemId, emailId) as
-            | {
-                id: number;
-                tracked_url: string;
-                canonical_url: string | null;
-                final_url: string | null;
-              }
-            | undefined;
-          if (
-            !legacy ||
-            (item.url &&
-              ![
-                legacy.tracked_url,
-                legacy.canonical_url,
-                legacy.final_url,
-              ].some(
-                (u) =>
-                  u &&
-                  safeExternalUrl(u) &&
-                  canonicalizeUrl(u) === canonicalizeUrl(item.url!),
-              ))
-          )
-            throw new IngestConflict(
-              "Legacy item does not belong to this message or URL differs",
-            );
-          db.prepare("INSERT INTO ingestion_items VALUES (?, ?, ?, ?, ?)").run(
-            input.source.id,
-            input.message.id,
-            item.id,
-            legacy.id,
-            contentHash,
-          );
-          // Preserve all legacy content and state; only attach ingestion identity/navigation.
-          for (const nav of item.collections)
-            db.prepare(
-              "INSERT OR IGNORE INTO item_navigation VALUES (?, ?, ?, ?, ?)",
-            ).run(
-              legacy.id,
-              nav.categoryId,
-              nav.categoryLabel,
-              nav.tabId,
-              nav.tabLabel,
-            );
-          return { id: item.id, internalId: legacy.id, created: false };
-        }
-        const legacyMessage = db
-          .prepare("SELECT provider FROM emails WHERE id = ?")
-          .get(emailId) as { provider: string };
-        if (legacyMessage.provider === "gmail")
+        if (
+          !legacy ||
+          (item.url &&
+            ![legacy.tracked_url, legacy.canonical_url, legacy.final_url].some(
+              (u) =>
+                u &&
+                safeExternalUrl(u) &&
+                canonicalizeUrl(u) === canonicalizeUrl(item.url!),
+            ))
+        )
           throw new IngestConflict(
-            "Existing Gmail messages require explicit legacyItemId for every appearance",
+            "Legacy item does not belong to this message or URL differs",
           );
-        const position = (
-          db
-            .prepare(
-              "SELECT COALESCE(MAX(position), -1) + 1 AS position FROM items WHERE email_id = ?",
-            )
-            .get(emailId) as { position: number }
-        ).position;
-        const row = db
-          .prepare(
-            `INSERT INTO items (email_id, source_item_id, section, position, title, summary, read_time_text, item_kind, tracked_url, canonical_url, interest_status, interest_reason, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          )
-          .run(
-            emailId,
-            item.id,
-            item.section,
-            position,
-            item.title,
-            item.description,
-            item.readTime ?? null,
-            item.kind,
-            item.url ?? "",
-            item.url ? canonicalizeUrl(item.url) : null,
-            item.interestStatus ?? "unclassified",
-            item.interestReason ?? null,
-            timestamp,
-            timestamp,
-          );
-        const internalId = Number(row.lastInsertRowid);
         db.prepare("INSERT INTO ingestion_items VALUES (?, ?, ?, ?, ?)").run(
           input.source.id,
           input.message.id,
           item.id,
-          internalId,
+          legacy.id,
           contentHash,
         );
+        // Preserve all legacy content and state; only attach ingestion identity/navigation.
         for (const nav of item.collections)
           db.prepare(
             "INSERT OR IGNORE INTO item_navigation VALUES (?, ?, ?, ?, ?)",
           ).run(
-            internalId,
+            legacy.id,
             nav.categoryId,
             nav.categoryLabel,
             nav.tabId,
             nav.tabLabel,
           );
-        created++;
-        return { id: item.id, internalId, created: true };
-      });
-      if (created)
+        if (item.visualization)
+          saveVisualization(legacy.id, item.visualization.html);
+        return { id: item.id, internalId: legacy.id, created: false };
+      }
+      const legacyMessage = db
+        .prepare("SELECT provider FROM emails WHERE id = ?")
+        .get(emailId) as { provider: string };
+      if (legacyMessage.provider === "gmail")
+        throw new IngestConflict(
+          "Existing Gmail messages require explicit legacyItemId for every appearance",
+        );
+      const position = (
+        db
+          .prepare(
+            "SELECT COALESCE(MAX(position), -1) + 1 AS position FROM items WHERE email_id = ?",
+          )
+          .get(emailId) as { position: number }
+      ).position;
+      const row = db
+        .prepare(
+          `INSERT INTO items (email_id, source_item_id, section, position, title, summary, read_time_text, item_kind, tracked_url, canonical_url, interest_status, interest_reason, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          emailId,
+          item.id,
+          item.section,
+          position,
+          item.title,
+          item.description,
+          item.readTime ?? null,
+          item.kind,
+          item.url ?? "",
+          item.url ? canonicalizeUrl(item.url) : null,
+          item.interestStatus ?? "unclassified",
+          item.interestReason ?? null,
+          timestamp,
+          timestamp,
+        );
+      const internalId = Number(row.lastInsertRowid);
+      db.prepare("INSERT INTO ingestion_items VALUES (?, ?, ?, ?, ?)").run(
+        input.source.id,
+        input.message.id,
+        item.id,
+        internalId,
+        contentHash,
+      );
+      for (const nav of item.collections)
         db.prepare(
-          `UPDATE emails SET total_items = (SELECT COUNT(*) FROM items WHERE email_id = ?), completion_state = 'active', updated_at = ? WHERE id = ?`,
-        ).run(emailId, timestamp, emailId);
-      return {
-        messageId: input.message.id,
-        internalEmailId: emailId,
-        createdItems: created,
-        items: result,
-      };
-    })
-    .immediate();
+          "INSERT OR IGNORE INTO item_navigation VALUES (?, ?, ?, ?, ?)",
+        ).run(
+          internalId,
+          nav.categoryId,
+          nav.categoryLabel,
+          nav.tabId,
+          nav.tabLabel,
+        );
+      if (item.visualization)
+        saveVisualization(internalId, item.visualization.html);
+      created++;
+      return { id: item.id, internalId, created: true };
+    });
+    if (created)
+      db.prepare(
+        `UPDATE emails SET total_items = (SELECT COUNT(*) FROM items WHERE email_id = ?), completion_state = 'active', updated_at = ? WHERE id = ?`,
+      ).run(emailId, timestamp, emailId);
+    return {
+      messageId: input.message.id,
+      internalEmailId: emailId,
+      createdItems: created,
+      items: result,
+    };
+  });
 }

@@ -11,6 +11,7 @@ import {
   serverUrl,
   DEFAULT_URL,
 } from "./config.mjs";
+import { packVisualization } from "./visualization.mjs";
 import { installSkill } from "./skill.mjs";
 
 const contract = JSON.parse(
@@ -40,6 +41,10 @@ function help() {
           ? " " + fields.map((f) => "--" + f + " VALUE").join(" ")
           : "") +
         (op.body ? " [--file JSON_FILE|-]" : "") +
+        (op.id === "item-visualization" ? " [--page INDEX_HTML]" : "") +
+        (op.id === "ingest"
+          ? " [--visualization ITEM_ID=INDEX_HTML ...]"
+          : "") +
         "\n  " +
         op.summary,
     );
@@ -126,6 +131,8 @@ async function main() {
   const definitions = {
     url: { type: "string" },
     file: { type: "string" },
+    page: { type: "string" },
+    visualization: { type: "string", multiple: true },
     "key-stdin": { type: "boolean" },
   };
   for (const op of contract.operations)
@@ -178,6 +185,8 @@ async function main() {
     ...Object.keys(active.query?.properties ?? {}),
     ...Object.keys(active.body?.properties ?? {}),
     ...(active.body ? ["file"] : []),
+    ...(active.id === "item-visualization" ? ["page"] : []),
+    ...(active.id === "ingest" ? ["visualization"] : []),
     ...(command === "auth login" ? ["key-stdin"] : []),
   ]);
   for (const option of Object.keys(values))
@@ -209,7 +218,14 @@ async function main() {
   let body;
   if (active.body) {
     const fields = Object.entries(active.body.properties ?? {});
-    if (values.file) {
+    const maxPageBytes = contract.operations.find(
+      (op) => op.id === "item-visualization",
+    ).body.properties.html.maxLength;
+    if (values.page !== undefined) {
+      if (values.file !== undefined || values.html !== undefined)
+        throw new Error("Choose one of --page, --html or --file.");
+      body = packVisualization(values.page, maxPageBytes);
+    } else if (values.file) {
       if (fields.some(([name]) => values[name] !== undefined))
         throw new Error("Use --file or body flags, not both.");
       body = JSON.parse(
@@ -235,6 +251,23 @@ async function main() {
           throw new Error(
             "Missing --" + name + "; use --file for structured payloads.",
           );
+    }
+    for (const selection of values.visualization ?? []) {
+      const equal = selection.indexOf("=");
+      if (equal <= 0 || equal === selection.length - 1)
+        throw new Error("Use --visualization ITEM_ID=INDEX_HTML.");
+      const id = selection.slice(0, equal);
+      const item =
+        Array.isArray(body?.items) && body.items.find((item) => item.id === id);
+      if (!item || item.visualization !== undefined)
+        throw new Error(
+          "Visualization item must exist in the payload and have no visualization yet: " +
+            id,
+        );
+      item.visualization = packVisualization(
+        selection.slice(equal + 1),
+        maxPageBytes,
+      );
     }
   }
   // Preflight is read-only: incompatible clients fail before sending a mutation.

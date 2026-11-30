@@ -63,8 +63,8 @@
     "@types/react-dom": "^19.2.2",
     "@vitest/coverage-v8": "^4.1.4",
     "better-sqlite3": "^12.8.0",
-    "drizzle-orm": "^0.45.2",
     "drizzle-kit": "^0.31.5",
+    "drizzle-orm": "^0.45.2",
     "eslint": "^9.39.4",
     "eslint-config-next": "^16.2.3",
     "eslint-config-prettier": "^10.1.8",
@@ -92,5 +92,10 @@
     "*.{ts,tsx,js,mjs,cjs}": [
       "eslint --fix --max-warnings=0 --no-warn-ignored"
     ]
+  },
+  "dependencies": {
+    "parse5": "^8.1.1",
+    "postcss-value-parser": "^4.2.0",
+    "srcset": "^5.0.3"
   }
 }

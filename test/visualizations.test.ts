@@ -1,0 +1,203 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+let dir: string;
+let dbPath: string;
+
+beforeEach(() => {
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), "mail-visualizations-"));
+  dbPath = path.join(dir, "synthetic.sqlite");
+  vi.stubEnv("MAIL_DIGESTER_DB_PATH", dbPath);
+  vi.resetModules();
+});
+afterEach(() => {
+  globalThis.__mailDigesterDb?.sqlite.close();
+  delete globalThis.__mailDigesterDb;
+  vi.unstubAllEnvs();
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+const firstPage = "<!doctype html><html><body>First edition</body></html>";
+const secondPage = "<!doctype html><html><body>Second edition</body></html>";
+const story = {
+  id: "one",
+  title: "A story",
+  visualization: { html: firstPage },
+};
+const issue = {
+  source: { id: "tldr", label: "TLDR" },
+  message: {
+    id: "edition",
+    subject: "Edition",
+    receivedAt: "2026-11-30T08:00:00Z",
+  },
+  items: [story],
+};
+const files = () =>
+  fs.existsSync(dbPath + ".visualizations")
+    ? fs.readdirSync(dbPath + ".visualizations").sort()
+    : [];
+
+it("preserves the replacement and reader request across ingest replays and restarts", async () => {
+  const { ingest, ingestSchema } = await import("@/lib/api/ingest");
+  const { setVisualization, setVisualizationRequested } =
+    await import("@/lib/visualization");
+  const payload = ingestSchema.parse(issue);
+  const id = ingest(payload).items[0].internalId;
+  const url = "/visualizations/" + id;
+  expect(files()).toHaveLength(1);
+  setVisualizationRequested(id, true);
+  expect(setVisualization(id, secondPage)).toMatchObject({
+    visualizationRequested: false,
+    visualizationUrl: url,
+  });
+  const afterPut = files();
+  expect(afterPut).toHaveLength(1);
+  setVisualizationRequested(id, true);
+  expect(ingest(payload).createdItems).toBe(0);
+  expect(files()).toEqual(afterPut);
+  expect(
+    fs.readFileSync(path.join(dbPath + ".visualizations", afterPut[0]), "utf8"),
+  ).toBe(secondPage);
+  globalThis.__mailDigesterDb?.sqlite.close();
+  delete globalThis.__mailDigesterDb;
+  const { getInboxPayload } = await import("@/lib/inbox/service");
+  expect((await getInboxPayload()).emails[0].items[0]).toMatchObject({
+    id,
+    visualizationRequested: true,
+    visualizationUrl: url,
+  });
+});
+
+it("rolls back files and rows when a later article in the same submission conflicts", async () => {
+  const { ingest, ingestSchema, IngestConflict } =
+    await import("@/lib/api/ingest");
+  ingest(ingestSchema.parse(issue));
+  const before = files();
+  expect(() =>
+    ingest(
+      ingestSchema.parse({
+        ...issue,
+        items: [
+          { ...story, id: "two", visualization: { html: secondPage } },
+          { ...story, title: "Changed title" },
+        ],
+      }),
+    ),
+  ).toThrow(IngestConflict);
+  expect(files()).toEqual(before);
+  const { getInboxPayload } = await import("@/lib/inbox/service");
+  expect((await getInboxPayload()).emails[0].items).toHaveLength(1);
+});
+
+it("keeps the prior page and request when SQLite rejects a replacement", async () => {
+  const { ingest, ingestSchema } = await import("@/lib/api/ingest");
+  const { getSqlite } = await import("@/lib/db");
+  const { setVisualization, setVisualizationRequested } =
+    await import("@/lib/visualization");
+  const id = ingest(ingestSchema.parse(issue)).items[0].internalId;
+  setVisualizationRequested(id, true);
+  const before = files();
+  getSqlite().exec(
+    "CREATE TRIGGER synthetic_failure BEFORE UPDATE OF visualization_file ON items BEGIN SELECT RAISE(ABORT, 'synthetic failure'); END",
+  );
+  expect(() => setVisualization(id, secondPage)).toThrow();
+  expect(files()).toEqual(before);
+  expect(
+    fs.readFileSync(path.join(dbPath + ".visualizations", before[0]), "utf8"),
+  ).toBe(firstPage);
+  expect(
+    getSqlite()
+      .prepare("SELECT visualization_requested FROM items WHERE id = ?")
+      .pluck()
+      .get(id),
+  ).toBe(1);
+});
+
+it("backs up referenced pages with the database, verifies bytes and rejects incomplete backups", async () => {
+  const { ingest, ingestSchema } = await import("@/lib/api/ingest");
+  const { getSqlite } = await import("@/lib/db");
+  const { backupDatabase, verifyPreserved } =
+    await import("../scripts/db-maintenance.mjs");
+  const { default: Database } = await import("better-sqlite3");
+  ingest(ingestSchema.parse(issue));
+  const [name] = files();
+  const copy = path.join(dir, "copy.sqlite");
+  await backupDatabase(dbPath, copy);
+  const candidate = new Database(copy, { readonly: true });
+  const target = path.join(copy + ".visualizations", name);
+  try {
+    expect(fs.readFileSync(target, "utf8")).toBe(firstPage);
+    fs.writeFileSync(target, "incomplete");
+    expect(() => verifyPreserved(getSqlite(), candidate)).toThrow(
+      /bytes differ/,
+    );
+  } finally {
+    candidate.close();
+  }
+  fs.unlinkSync(path.join(dbPath + ".visualizations", name));
+  const incomplete = path.join(dir, "incomplete.sqlite");
+  await expect(backupDatabase(dbPath, incomplete)).rejects.toThrow();
+  expect(fs.existsSync(incomplete)).toBe(false);
+  expect(fs.existsSync(incomplete + ".visualizations")).toBe(false);
+});
+
+it("reclaims interrupted writes on restart and leaves queued work intact when storage is full", async () => {
+  const { ingest, ingestSchema } = await import("@/lib/api/ingest");
+  const { getSqlite } = await import("@/lib/db");
+  const { setVisualization, setVisualizationRequested, StorageCapacityError } =
+    await import("@/lib/visualization");
+  const id = ingest(ingestSchema.parse(issue)).items[0].internalId;
+  const before = files();
+  setVisualizationRequested(id, true);
+  fs.writeFileSync(
+    path.join(
+      dbPath + ".visualizations",
+      "11111111-1111-4111-8111-111111111111.html",
+    ),
+    secondPage,
+  );
+  getSqlite().close();
+  delete globalThis.__mailDigesterDb;
+  getSqlite();
+  expect(files()).toEqual(before);
+  const full = vi.spyOn(fs, "statfsSync").mockImplementation(() => {
+    throw Object.assign(new Error("quota exhausted"), { code: "EDQUOT" });
+  });
+  try {
+    expect(() => setVisualization(id, secondPage)).toThrow(
+      StorageCapacityError,
+    );
+  } finally {
+    full.mockRestore();
+  }
+  expect(files()).toEqual(before);
+  expect(
+    getSqlite()
+      .prepare("SELECT visualization_requested FROM items WHERE id = ?")
+      .pluck()
+      .get(id),
+  ).toBe(1);
+});
+
+it("serves only the stored item in a sandbox and enforces explicit credentials", async () => {
+  const { ingest, ingestSchema } = await import("@/lib/api/ingest");
+  const id = ingest(ingestSchema.parse(issue)).items[0].internalId;
+  const { GET } = await import("@/app/visualizations/[id]/route");
+  const read = (value: string, headers?: HeadersInit) =>
+    GET(new Request("http://localhost/visualizations/" + value, { headers }), {
+      params: Promise.resolve({ id: value }),
+    });
+  const page = await read(String(id));
+  expect(await page.text()).toBe(firstPage);
+  expect(page.headers.get("Content-Type")).toContain("text/html");
+  expect(page.headers.get("Content-Security-Policy")).toContain("sandbox;");
+  expect(page.headers.get("Cache-Control")).toContain("no-store");
+  expect((await read("99999")).status).toBe(404);
+  expect((await read("1.5")).status).toBe(404);
+  expect(
+    (await read(String(id), { authorization: "Bearer unknown" })).status,
+  ).toBe(401);
+});

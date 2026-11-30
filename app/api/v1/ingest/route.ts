@@ -1,5 +1,6 @@
 export const dynamic = "force-dynamic";
 import { apiOperation } from "@/lib/api/operation";
+import { StorageCapacityError } from "@/lib/visualization";
 import { ingest, type IngestInput, IngestConflict } from "@/lib/api/ingest";
 export const POST = apiOperation("ingest", async (_request, context) => {
   try {
@@ -20,11 +21,19 @@ export const POST = apiOperation("ingest", async (_request, context) => {
     return Response.json(
       {
         error:
-          error instanceof IngestConflict
+          error instanceof IngestConflict ||
+          error instanceof StorageCapacityError
             ? error.message
-            : "Invalid request or ingestion failed",
+            : "Ingestion failed",
       },
-      { status: error instanceof IngestConflict ? 409 : 400 },
+      {
+        status:
+          error instanceof IngestConflict
+            ? 409
+            : error instanceof StorageCapacityError
+              ? 507
+              : 500,
+      },
     );
   }
 });
