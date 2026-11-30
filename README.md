@@ -6,6 +6,8 @@ The reader has configurable category tabs and subtabs. AI → TLDR combines TLDR
 
 Import all substantive links with their interest classification. **To read** shows unresolved interesting items. **Archive** keeps non-interesting, unclassified, and Done items, with topic and interest filters. Like/Dislike only saves feedback; Done archives the item and uses that feedback as its Archive interest category. Original uploader classifications remain stored, and clearing feedback restores that category. Existing legacy classifications work without a data rewrite.
 
+Readers can request a visual digest for an article and export the selected articles as a prompt for an external agent. The agent uses the visual-digest skill locally and uploads each finished page. Each article keeps a private reader URL when its visualization is replaced.
+
 ## Local setup
 
 Use Node 24 LTS and `npm ci`. Copy `.env.example` to `.env.local`. Run `npm run dev`; the default address is `http://localhost:4001`. Create API keys in Admin settings. Use a synthetic, separate database for development. Do not point local development at the existing deployment database.
@@ -31,7 +33,7 @@ The default server is `https://lilfeel-ai-mf.tail52362f.ts.net:8443`. Override i
 
 Global installation also installs the bundled [agent skill](skills/mail-digester/SKILL.md) into `~/.agents/skills/mail-digester` and creates a relative `~/.claude/skills/mail-digester` symlink. Updates refresh the managed skill. Conflicting user-owned skills are preserved and installation fails with an explanation. Lifecycle scripts must be enabled for automatic installation; if your npm policy disables them, run `mail-digester skill install`. Repository-local `npm ci` does not touch your home skills.
 
-`--install-links` prevents npm's Git preparation from leaving the global package linked to a temporary checkout that it deletes. The installed CLI has no runtime dependencies or build step. Web app dependencies are installed by repository `npm ci` (including devDependencies); production uses the traced Next.js standalone output built by Docker. Do not omit devDependencies from the app build stage.
+`--install-links` prevents npm's Git preparation from leaving the global package linked to a temporary checkout that it deletes. The installed CLI runs directly under Node.js. Web app dependencies are installed by repository `npm ci` (including devDependencies); production uses the traced Next.js standalone output built by Docker. Do not omit devDependencies from the app build stage.
 
 ## API and operations
 

@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { visualizationSchema } from "@/lib/visualization";
+import { VISUALIZATION_REQUEST_BYTES } from "@/lib/api/security";
 import { ingestSchema } from "@/lib/api/ingest";
 import { API_KEY_SCOPES, DEFAULT_KEY_SCOPES } from "@/lib/api/key-scopes";
 
@@ -43,15 +45,42 @@ const itemStateQuery = z
   .object({ compact: z.coerce.number().int().min(0).max(1).default(0) })
   .strict();
 
+const visualizationQuery = z
+  .object({ requested: z.coerce.number().int().min(1).max(1).optional() })
+  .strict();
+const bulkVisualizationSchema = z
+  .object({
+    items: z
+      .array(visualizationSchema.extend({ id: z.number().int().positive() }))
+      .min(1)
+      .max(200)
+      .superRefine((items, ctx) => {
+        const seen = new Set<number>();
+        for (const [index, item] of items.entries()) {
+          if (seen.has(item.id))
+            ctx.addIssue({
+              code: "custom",
+              message: `Duplicate item ID ${item.id}`,
+              path: [index, "id"],
+            });
+          seen.add(item.id);
+        }
+      }),
+  })
+  .strict();
+
+export type BulkVisualizationInput = z.infer<typeof bulkVisualizationSchema>;
+
 type Operation = {
   id: string;
   command: string;
-  method: "GET" | "POST";
+  method: "GET" | "POST" | "PUT";
   path: string;
   summary: string;
   scope?: (typeof API_KEY_SCOPES)[number];
   browser?: boolean;
   body?: z.ZodType;
+  maxBodyBytes?: number;
   query?: z.ZodType;
   params?: z.ZodType;
 };
@@ -88,6 +117,7 @@ export const API_OPERATIONS: Operation[] = [
     summary: "Import one email and its items",
     scope: "ingest",
     body: ingestSchema,
+    maxBodyBytes: VISUALIZATION_REQUEST_BYTES,
   },
   {
     id: "engagement",
@@ -119,6 +149,40 @@ export const API_OPERATIONS: Operation[] = [
       ? { query: itemStateQuery }
       : {}),
   })),
+  {
+    id: "item-visualization",
+    command: "item visualization",
+    method: "PUT",
+    path: "/api/items/{id}/visualization",
+    summary: "Upload or replace an article visualization",
+    scope: "ingest",
+    params: itemId,
+    body: visualizationSchema,
+    query: visualizationQuery,
+    maxBodyBytes: VISUALIZATION_REQUEST_BYTES,
+  },
+  {
+    id: "items-visualizations",
+    command: "items visualizations",
+    method: "PUT",
+    path: "/api/items/visualizations",
+    summary: "Upload or replace a batch of article visualizations atomically",
+    scope: "ingest",
+    body: bulkVisualizationSchema,
+    query: visualizationQuery,
+    maxBodyBytes: VISUALIZATION_REQUEST_BYTES,
+  },
+  {
+    id: "item-visualization-request",
+    command: "item visualization-request",
+    method: "PUT",
+    path: "/api/items/{id}/visualization-request",
+    summary: "Select or deselect an article for visualization",
+    scope: "items",
+    browser: true,
+    params: itemId,
+    body: z.object({ requested: z.boolean() }).strict(),
+  },
   {
     id: "item-preference",
     command: "item preference",

@@ -20,7 +20,7 @@ Key administration also permits trusted browser requests without a Bearer header
 
 ## Read library
 
-`GET /api/inbox` requires Tailscale access, with no app credentials. It returns `{ navigation, emails }`; every email includes its items with `id`, `title`, `summary`, `safeUrl`, `resolvedAt`, `preference`, `interestStatus`, `interestReason`, `readingState`, `interestCategory`, and `collections`. This is the same endpoint the browser uses; it returns the full library without server-side filtering or pagination. Apply filters in the client.
+`GET /api/inbox` requires Tailscale access, with no app credentials. It returns `{ navigation, emails }`; every email includes its items with `id`, `title`, `summary`, `safeUrl`, `resolvedAt`, `preference`, `interestStatus`, `interestReason`, `readingState`, `interestCategory`, `collections`, `visualizationUrl` (relative reader URL or null) and `visualizationRequested` (boolean). This is the same endpoint the browser uses; it returns the full library without server-side filtering or pagination. Apply filters in the client.
 
 `readingState: "to_read"` means unresolved and classified interesting. `"archived"` includes every Done, not-interesting, and unclassified item. Archive is a view, not deletion or a reading event; archived items with `resolvedAt: null` are still unread. Standalone Like/Dislike only saves feedback and never resolves or moves an unread item. Once Done, `interestCategory` uses the saved feedback (`interested` → interesting, `less_like_this` → not_interesting); clear/no feedback falls back to the uploader's `interestStatus`. Topic/collection filters apply in both views. Restore only returns an item to To read when its original classification is interesting; marking other items unread leaves them in Archive. Legacy classifications remain effective without rewriting their rows.
 
@@ -86,7 +86,7 @@ Use stable lowercase source slugs, distinct for TLDR and TLDR AI even when sende
 - Omitted items are retained. Appending items reopens the issue without clearing old reading state. Reordering requests does not reorder stored items.
 - Changed normalized message metadata, item content/collections, or source labels under an existing ID return `409`; the entire transaction rolls back. Review conflicts rather than inventing new IDs to bypass them.
 - Separate appearances across issues remain separate. Canonical URLs strip common tracking parameters for destination grouping; the server never fetches them.
-- Ingestion emits no engagement. There are no replacement or delete routes.
+- Ingestion emits no engagement. Article content is immutable under an ingestion identity.
 
 ```json
 {
@@ -105,9 +105,23 @@ An origin not already stored is ingested normally. The service never contacts Gm
 
 ### Validation and errors
 
-Bodies are streamed with a 512,000-byte limit, including without Content-Length. Runtime checks supplement the schema: configured collections, unique item IDs, safe control characters, and public HTTP(S) URLs without credentials or nonstandard ports. Local/internal destinations and private/reserved literal IPs are rejected. Text is rendered escaped. DNS is not resolved; a reader-opened external website can still redirect the browser.
+Issue bodies without visualizations keep their 512,000-byte limit. With visualizations, the remaining article JSON must fit 512,000 bytes and the complete wire body must fit 24 MiB, including without Content-Length. Runtime checks supplement the schema: configured collections, unique item IDs, safe control characters, and public HTTP(S) URLs without credentials or nonstandard ports. Local/internal destinations and private/reserved literal IPs are rejected. Text is rendered escaped. DNS is not resolved; a reader-opened external website can still redirect the browser.
 
-Statuses: `200` replay/mapping; `201` new items; `400` invalid input; `401` wrong/missing/revoked key; `403` missing permission or disabled source; `409` identity conflict; `503` invalid legacy token initialization configuration.
+Statuses: `200` replay/mapping; `201` new items; `400` invalid input; `401` wrong/missing/revoked key; `403` missing permission or disabled source; `409` identity conflict; `413` request size limit; `500` unexpected ingestion failure; `503` invalid legacy token initialization configuration; `507` insufficient storage.
+
+## Article visualizations
+
+Send an optional `visualization` object on each item in the ingest POST. Its `html` field contains the self-contained HTML document as a JSON string, including any embedded image data URLs. A file path cannot be read by the server. The page is part of the original ingest replay identity. Replaying the original POST preserves a later replacement. Items submitted with a page include their relative `visualizationUrl` in the response.
+
+To add or replace a visualization later, send `PUT /api/items/:id/visualization` with an ingest-scoped Bearer key and body `{"html":"<!doctype html><html>…</html>"}`. Use the internal numeric item ID. A successful write clears the request flag and returns `{item:{id,visualizationUrl,visualizationRequested}}`. The reader URL stays the same across replacements. Each document accepts up to 8 MiB of UTF-8 HTML. The reader supports inline styles, figures and fonts embedded as data URLs, and native HTML controls. Browser sandboxing disables scripts and remote resources. Open the returned URL in the same private browser used for the reader.
+
+To publish multiple existing articles, send `PUT /api/items/visualizations` with an ingest-scoped key and a body such as `{"items":[{"id":123,"html":"<h1>First page</h1>"},{"id":456,"html":"<h1>Second page</h1>"}]}`. Supply 1–200 distinct internal IDs in any order, including articles from different emails. The response returns `{items:[...]}` in that order. The batch shares the 24 MiB JSON limit and the 8 MiB limit per page. If any entry fails, every previous page and selection stays intact.
+
+Queued agents add `?requested=1` to the upload URL. The server checks the selection in the same transaction that publishes the page. A cancellation or an earlier agent's successful upload returns 409 with `code: "VISUALIZATION_REQUEST_CLOSED"`. After a lost response, retry with the same condition. If the request has closed, re-read the inbox and report its current state. Leave the condition off for an explicitly requested manual replacement.
+
+To select an article for generation or cancel the selection, send `PUT /api/items/:id/visualization-request` with `{"requested":true}` or `{"requested":false}`. This accepts the private browser or an items-scoped key and returns the same item fields. Selection and uploads do not change reading state or emit engagement. The reader exports a prompt for the selected IDs. An external agent fetches their current inbox records, generates the pages and uploads the results.
+
+A missing item returns 404. Invalid content returns 400. A request exceeding the wire or article-data budget returns 413. Insufficient storage returns 507. An unsuccessful replacement keeps the current visualization. The [agent skill](../skills/mail-digester/SKILL.md#visual-digests) includes CLI examples for packing a local page and its assets.
 
 ## Read-only engagement
 

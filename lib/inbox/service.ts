@@ -1,3 +1,4 @@
+import { visualizationState } from "@/lib/visualization";
 import { defaultCollections } from "@/lib/navigation";
 import navigationConfig from "@/config/navigation.json";
 import { getSqlite } from "@/lib/db";
@@ -84,7 +85,11 @@ export async function getInboxPayload() {
             : "unclassified";
         const preference = preferencesByItem.get(item.id) ?? null;
         return {
-          id: item.id,
+          ...visualizationState(
+            item.id,
+            item.visualizationFile,
+            item.visualizationRequested,
+          ),
           title: item.title,
           summary: item.summary,
           section: item.section,

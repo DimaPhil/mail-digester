@@ -38,7 +38,8 @@ test("CLI executes every active REST operation, persists login, and records agen
       data: { name: "Synthetic CLI admin", scopes: contract.scopes },
     });
     expect(bootstrap.status()).toBe(201);
-    key = (await bootstrap.json()).key;
+    const adminKey = (await bootstrap.json()).key;
+    key = adminKey;
     const loggedIn = run("auth login");
     expect(loggedIn.loggedIn).toBe(true);
     expect(JSON.stringify(loggedIn)).not.toContain(key);
@@ -72,8 +73,38 @@ test("CLI executes every active REST operation, persists login, and records agen
         },
       ],
     };
-    const imported = run("ingest", ["--file", "-"], JSON.stringify(payload));
-    expect(imported.createdItems).toBe(1);
+    payload.items.push({
+      ...payload.items[0],
+      id: "cli-second",
+      title: "Second CLI article",
+    });
+    const secondPage = path.join(home, "second.html");
+    fs.writeFileSync(
+      secondPage,
+      "<!doctype html><h1>Second article visualization</h1>",
+    );
+    const pagePath = path.join(home, "index.html");
+    fs.mkdirSync(path.join(home, "assets"));
+    fs.writeFileSync(
+      path.join(home, "assets/figure.svg"),
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle r="4"/></svg>',
+    );
+    fs.writeFileSync(
+      pagePath,
+      '<!doctype html><h1>Initial figure</h1><img alt="Figure" src="assets/figure.svg">',
+    );
+    const attach = [
+      "--visualization",
+      "cli-story=" + pagePath,
+      "--visualization",
+      "cli-second=" + secondPage,
+    ];
+    const imported = run(
+      "ingest",
+      ["--file", "-", ...attach],
+      JSON.stringify(payload),
+    );
+    expect(imported.createdItems).toBe(2);
     expect(
       run("ingest", [
         "--source",
@@ -82,12 +113,163 @@ test("CLI executes every active REST operation, persists login, and records agen
         JSON.stringify(payload.message),
         "--items",
         JSON.stringify(payload.items),
+        ...attach,
       ]).createdItems,
     ).toBe(0);
     const id = String(imported.items[0].internalId);
+    const secondId = imported.items[1].internalId;
+    const secondViewer = "/visualizations/" + secondId;
+    expect(await (await request.get(secondViewer)).text()).toContain(
+      "Second article visualization",
+    );
     const importedItem = run("inbox")
       .emails.flatMap((email: { items: { id: number }[] }) => email.items)
       .find((item: { id: number }) => item.id === Number(id));
+    expect(importedItem.visualizationRequested).toBe(false);
+    const initial = await request.get(importedItem.visualizationUrl);
+    expect(initial.ok()).toBe(true);
+    expect(await initial.text()).toContain("data:image/svg+xml;base64,");
+    expect(
+      run("item visualization-request", ["--id", id, "--requested", "true"])
+        .item.visualizationRequested,
+    ).toBe(true);
+    fs.writeFileSync(pagePath, "<!doctype html><h1>Revised figure</h1>");
+    expect(
+      run("item visualization", [
+        "--id",
+        id,
+        "--requested",
+        "1",
+        "--page",
+        pagePath,
+      ]).item,
+    ).toMatchObject({
+      id: Number(id),
+      visualizationUrl: importedItem.visualizationUrl,
+      visualizationRequested: false,
+    });
+    const revised = await request.get(importedItem.visualizationUrl);
+    expect(await revised.text()).toContain("Revised figure");
+
+    const queuedUpload = (html: string) =>
+      request.put(`/api/items/${id}/visualization?requested=1`, {
+        headers: { authorization: "Bearer " + adminKey },
+        data: { html },
+      });
+    run("item visualization-request", ["--id", id, "--requested", "true"]);
+    run("item visualization-request", ["--id", id, "--requested", "false"]);
+    const cancelled = await queuedUpload("<h1>Cancelled work</h1>");
+    expect(cancelled.status()).toBe(409);
+    expect((await cancelled.json()).code).toBe("VISUALIZATION_REQUEST_CLOSED");
+    expect(
+      await (await request.get(importedItem.visualizationUrl)).text(),
+    ).toContain("Revised figure");
+
+    run("item visualization-request", ["--id", id, "--requested", "true"]);
+    const pages = ["<h1>First agent</h1>", "<h1>Second agent</h1>"];
+    const competing = await Promise.all(pages.map(queuedUpload));
+    expect(competing.map((response) => response.status()).sort()).toEqual([
+      200, 409,
+    ]);
+    const winner = pages[competing.findIndex((response) => response.ok())];
+    expect(
+      await (await request.get(importedItem.visualizationUrl)).text(),
+    ).toBe(winner);
+    // An explicit manual upload can still replace a page without a request.
+    expect(
+      run("item visualization", ["--id", id, "--page", pagePath]).item
+        .visualizationRequested,
+    ).toBe(false);
+    expect(
+      (
+        await request.put(`/api/items/${id}/visualization`, {
+          data: { html: "unauthorized" },
+        })
+      ).status(),
+    ).toBe(401);
+    expect(
+      (
+        await request.put(`/api/items/${id}/visualization-request`, {
+          headers: { origin: "https://other.example" },
+          data: { requested: false },
+        })
+      ).status(),
+    ).toBe(403);
+    const bulkPath = "/api/items/visualizations";
+    const bulkBody = {
+      items: [
+        { id: Number(id), html: "<h1>Batch page one</h1>" },
+        { id: secondId, html: "<h1>Batch page two</h1>" },
+      ],
+    };
+    const authorized = { authorization: "Bearer " + adminKey };
+    const batchPut = (items: typeof bulkBody.items, query = "") =>
+      request.put(bulkPath + query, { headers: authorized, data: { items } });
+    expect((await request.put(bulkPath, { data: bulkBody })).status()).toBe(
+      401,
+    );
+    expect(
+      (await batchPut([bulkBody.items[0], bulkBody.items[0]])).status(),
+    ).toBe(400);
+    expect(
+      (
+        await batchPut([
+          { id: secondId, html: "x".repeat(8 * 1024 * 1024 + 1) },
+        ])
+      ).status(),
+    ).toBe(400);
+    expect(
+      (
+        await batchPut([
+          bulkBody.items[0],
+          { id: Number.MAX_SAFE_INTEGER, html: "missing" },
+        ])
+      ).status(),
+    ).toBe(404);
+    run("item visualization-request", ["--id", id, "--requested", "true"]);
+    const unselected = await batchPut(bulkBody.items, "?requested=1");
+    expect(unselected.status()).toBe(409);
+    expect(await unselected.json()).toMatchObject({
+      code: "VISUALIZATION_REQUEST_CLOSED",
+      itemId: secondId,
+    });
+    expect(
+      await (await request.get(importedItem.visualizationUrl)).text(),
+    ).toContain("Revised figure");
+    expect(await (await request.get(secondViewer)).text()).toContain(
+      "Second article visualization",
+    );
+
+    fs.writeFileSync(secondPage, "<!doctype html><h1>Packed second page</h1>");
+    run("item visualization-request", [
+      "--id",
+      String(secondId),
+      "--requested",
+      "true",
+    ]);
+    const batch = run("items visualizations", [
+      "--requested",
+      "1",
+      "--visualization",
+      id + "=" + pagePath,
+      "--visualization",
+      secondId + "=" + secondPage,
+    ]);
+    expect(batch.items).toMatchObject([
+      { id: Number(id), visualizationRequested: false },
+      { id: secondId, visualizationRequested: false },
+    ]);
+    expect(await (await request.get(secondViewer)).text()).toContain(
+      "Packed second page",
+    );
+    run("items visualizations", ["--file", "-"], JSON.stringify(bulkBody));
+    expect(
+      await (await request.get(importedItem.visualizationUrl)).text(),
+    ).toBe(bulkBody.items[0].html);
+    expect(await (await request.get(secondViewer)).text()).toBe(
+      bulkBody.items[1].html,
+    );
+
     expect(importedItem).toMatchObject({
       interestStatus: "not_interesting",
       interestReason: "Synthetic uploader decision",

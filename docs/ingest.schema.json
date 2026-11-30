@@ -145,6 +145,18 @@
             "type": "string",
             "enum": ["editorial", "sponsor", "discussion", "other"]
           },
+          "visualization": {
+            "type": "object",
+            "properties": {
+              "html": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 8388608
+              }
+            },
+            "required": ["html"],
+            "additionalProperties": false
+          },
           "collections": {
             "default": [],
             "maxItems": 10,

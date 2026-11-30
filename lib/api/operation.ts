@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { API_OPERATIONS, portableContract } from "@/lib/api/contracts";
 import { authenticateApiKey, type ApiKeyInfo } from "@/lib/api/keys";
-import { readBoundedJson } from "@/lib/api/security";
+import { readBoundedJson, RequestSizeError } from "@/lib/api/security";
 
 type Context = {
   params: Promise<Record<string, string>>;
@@ -57,21 +57,25 @@ export function apiOperation(
             request.body
               ? await readBoundedJson(
                   request,
-                  id === "ingest" ? 512_000 : 2048,
+                  op.maxBodyBytes ?? 2048,
                   op.body.safeParse(undefined).success,
+                  id === "ingest",
                 )
               : undefined,
           );
       } catch (error) {
         return Response.json(
           {
-            error: "Invalid request",
+            error:
+              error instanceof RequestSizeError
+                ? error.message
+                : "Invalid request",
             issues:
               error instanceof Error && "issues" in error
                 ? error.issues
                 : undefined,
           },
-          { status: 400 },
+          { status: error instanceof RequestSizeError ? 413 : 400 },
         );
       }
       return handler(request, {
