@@ -835,7 +835,7 @@ test("visualization requests survive reload, export selected IDs and open the co
   });
   await expect(prompt).toHaveValue(new RegExp(`Item IDs: ${item.id}\\.`));
   await expect(prompt).toHaveValue(
-    /mail-digester item visualization --id .* --requested 1/,
+    /mail-digester items visualizations --requested 1 --visualization/,
   );
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.getByRole("button", { name: "Copy agent prompt" }).click();

@@ -42,7 +42,7 @@ function help() {
           : "") +
         (op.body ? " [--file JSON_FILE|-]" : "") +
         (op.id === "item-visualization" ? " [--page INDEX_HTML]" : "") +
-        (op.id === "ingest"
+        (["ingest", "items-visualizations"].includes(op.id)
           ? " [--visualization ITEM_ID=INDEX_HTML ...]"
           : "") +
         "\n  " +
@@ -53,6 +53,57 @@ function help() {
     "\nMAIL_DIGESTER_API_KEY overrides saved credentials. MAIL_DIGESTER_URL overrides the saved URL. Create keys in Admin settings. Use --file for nested JSON; scopes use comma-separated values. Never put keys in command arguments.",
   );
 }
+function visualizationSelection(value) {
+  const equal = value.indexOf("=");
+  if (equal <= 0 || equal === value.length - 1)
+    throw new Error("Use --visualization ITEM_ID=INDEX_HTML.");
+  return { id: value.slice(0, equal), page: value.slice(equal + 1) };
+}
+
+function packSelectedVisualizations(selections, operation, body, maxPageBytes) {
+  if (selections.length > operation.body.properties.items.maxItems)
+    throw new Error("Too many items in a visualization request.");
+  const bulk = operation.id === "items-visualizations";
+  const ids = new Set();
+  let bytes = Buffer.byteLength(JSON.stringify(body));
+  for (const selection of selections) {
+    const { id, page } = visualizationSelection(selection);
+    if (bulk) {
+      const numericId = Number(id);
+      if (
+        !/^\d+$/.test(id) ||
+        !Number.isSafeInteger(numericId) ||
+        numericId < 1 ||
+        ids.has(numericId)
+      )
+        throw new Error(
+          "Bulk visualization IDs must be distinct positive integers.",
+        );
+      ids.add(numericId);
+      const item = { id: numericId, ...packVisualization(page, maxPageBytes) };
+      bytes +=
+        Buffer.byteLength(JSON.stringify(item)) + (body.items.length ? 1 : 0);
+      body.items.push(item);
+    } else {
+      const item =
+        Array.isArray(body?.items) && body.items.find((item) => item.id === id);
+      if (!item || item.visualization !== undefined)
+        throw new Error(
+          "Visualization item must exist in the payload and have no visualization yet: " +
+            id,
+        );
+      item.visualization = packVisualization(page, maxPageBytes);
+      bytes +=
+        Buffer.byteLength(',"visualization":') +
+        Buffer.byteLength(JSON.stringify(item.visualization));
+    }
+    if (bytes > operation.maxBodyBytes)
+      throw new Error(
+        "Visualization request exceeds the size limit. Split it into smaller batches.",
+      );
+  }
+}
+
 async function stdin() {
   let value = "";
   for await (const chunk of process.stdin) value += chunk;
@@ -186,7 +237,9 @@ async function main() {
     ...Object.keys(active.body?.properties ?? {}),
     ...(active.body ? ["file"] : []),
     ...(active.id === "item-visualization" ? ["page"] : []),
-    ...(active.id === "ingest" ? ["visualization"] : []),
+    ...(["ingest", "items-visualizations"].includes(active.id)
+      ? ["visualization"]
+      : []),
     ...(command === "auth login" ? ["key-stdin"] : []),
   ]);
   for (const option of Object.keys(values))
@@ -221,7 +274,13 @@ async function main() {
     const maxPageBytes = contract.operations.find(
       (op) => op.id === "item-visualization",
     ).body.properties.html.maxLength;
-    if (values.page !== undefined) {
+    if (active.id === "items-visualizations" && values.visualization) {
+      if (values.file !== undefined || values.items !== undefined)
+        throw new Error(
+          "Choose repeated --visualization flags or a JSON body.",
+        );
+      body = { items: [] };
+    } else if (values.page !== undefined) {
       if (values.file !== undefined || values.html !== undefined)
         throw new Error("Choose one of --page, --html or --file.");
       body = packVisualization(values.page, maxPageBytes);
@@ -252,23 +311,13 @@ async function main() {
             "Missing --" + name + "; use --file for structured payloads.",
           );
     }
-    for (const selection of values.visualization ?? []) {
-      const equal = selection.indexOf("=");
-      if (equal <= 0 || equal === selection.length - 1)
-        throw new Error("Use --visualization ITEM_ID=INDEX_HTML.");
-      const id = selection.slice(0, equal);
-      const item =
-        Array.isArray(body?.items) && body.items.find((item) => item.id === id);
-      if (!item || item.visualization !== undefined)
-        throw new Error(
-          "Visualization item must exist in the payload and have no visualization yet: " +
-            id,
-        );
-      item.visualization = packVisualization(
-        selection.slice(equal + 1),
+    if (values.visualization)
+      packSelectedVisualizations(
+        values.visualization,
+        active,
+        body,
         maxPageBytes,
       );
-    }
   }
   // Preflight is read-only: incompatible clients fail before sending a mutation.
   if (active.id !== "health")

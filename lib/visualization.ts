@@ -31,30 +31,66 @@ export function visualizationState(
 
 export class VisualizationRequestClosed extends Error {}
 
+export class VisualizationNotFound extends Error {}
+
+export class VisualizationItemError extends Error {
+  constructor(
+    readonly itemId: number,
+    cause: unknown,
+  ) {
+    super(`Could not save visualization for item ${itemId}`, { cause });
+  }
+}
+
+export function setVisualizations(
+  items: ReadonlyArray<{ id: number; html: string }>,
+  requireRequest = false,
+) {
+  const db = getSqlite();
+  let currentId: number | undefined;
+  try {
+    return withVisualizationWrites(db, (save) => {
+      const results = items.map(({ id, html }) => {
+        currentId = id;
+        if (requireRequest) {
+          const row = db
+            .prepare("SELECT visualization_requested FROM items WHERE id = ?")
+            .get(id) as { visualization_requested: number } | undefined;
+          if (!row) throw new VisualizationNotFound("Item not found");
+          if (!row.visualization_requested)
+            throw new VisualizationRequestClosed(
+              "Visualization request was cancelled or already fulfilled",
+            );
+        }
+        if (!save(id, html)) throw new VisualizationNotFound("Item not found");
+        return {
+          id,
+          visualizationUrl: `/visualizations/${id}`,
+          visualizationRequested: false,
+        };
+      });
+      currentId = undefined;
+      return results;
+    });
+  } catch (error) {
+    if (currentId !== undefined)
+      throw new VisualizationItemError(currentId, error);
+    throw error;
+  }
+}
+
 export function setVisualization(
   id: number,
   html: string,
   requireRequest = false,
 ) {
-  const db = getSqlite();
-  return withVisualizationWrites(db, (save) => {
-    if (requireRequest) {
-      const row = db
-        .prepare("SELECT visualization_requested FROM items WHERE id = ?")
-        .get(id) as { visualization_requested: number } | undefined;
-      if (!row) return null;
-      if (!row.visualization_requested)
-        throw new VisualizationRequestClosed(
-          "Visualization request was cancelled or already fulfilled",
-        );
-    }
-    if (!save(id, html)) return null;
-    return {
-      id,
-      visualizationUrl: `/visualizations/${id}`,
-      visualizationRequested: false,
-    };
-  });
+  try {
+    return setVisualizations([{ id, html }], requireRequest)[0];
+  } catch (error) {
+    if (!(error instanceof VisualizationItemError)) throw error;
+    if (error.cause instanceof VisualizationNotFound) return null;
+    throw error.cause;
+  }
 }
 
 export function setVisualizationRequested(id: number, requested: boolean) {

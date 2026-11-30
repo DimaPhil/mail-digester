@@ -1,9 +1,6 @@
 import { apiOperation } from "@/lib/api/operation";
-import {
-  setVisualization,
-  StorageCapacityError,
-  VisualizationRequestClosed,
-} from "@/lib/visualization";
+import { setVisualization } from "@/lib/visualization";
+import { visualizationFailure } from "@/lib/api/visualization-response";
 
 export const PUT = apiOperation(
   "item-visualization",
@@ -19,17 +16,7 @@ export const PUT = apiOperation(
         ? Response.json({ item })
         : Response.json({ error: "Item not found" }, { status: 404 });
     } catch (error) {
-      if (error instanceof VisualizationRequestClosed)
-        return Response.json(
-          { error: error.message, code: "VISUALIZATION_REQUEST_CLOSED" },
-          { status: 409 },
-        );
-      if (error instanceof StorageCapacityError)
-        return Response.json({ error: error.message }, { status: 507 });
-      return Response.json(
-        { error: "Could not save visualization" },
-        { status: 500 },
-      );
+      return visualizationFailure(error);
     }
   },
 );

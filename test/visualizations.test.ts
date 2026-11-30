@@ -281,3 +281,54 @@ it("rejects changing or omitting the original visualization on a POST replay", a
     "/visualizations/1",
   );
 });
+
+it("restores every file and selection when a later bulk PUT entry runs out of space", async () => {
+  vi.stubEnv("MAIL_DIGESTER_INGEST_TOKEN", "synthetic-ingest-test-only");
+  const { ingest, ingestSchema } = await import("@/lib/api/ingest");
+  const { setVisualizationRequested } = await import("@/lib/visualization");
+  const { getInboxPayload } = await import("@/lib/inbox/service");
+  const { PUT } = await import("@/app/api/items/visualizations/route");
+  const stored = ingest(
+    ingestSchema.parse({ ...issue, items: [story, { ...story, id: "two" }] }),
+  ).items;
+  for (const { internalId } of stored)
+    setVisualizationRequested(internalId, true);
+  const before = files();
+  const statfs = fs.statfsSync.bind(fs);
+  const capacity = vi
+    .spyOn(fs, "statfsSync")
+    .mockImplementationOnce(statfs)
+    .mockImplementationOnce(() => {
+      throw Object.assign(new Error("Synthetic quota"), { code: "EDQUOT" });
+    });
+  try {
+    const response = await PUT(
+      new Request("http://localhost/api/items/visualizations?requested=1", {
+        method: "PUT",
+        headers: {
+          "content-type": "application/json",
+          authorization: "Bearer synthetic-ingest-test-only",
+        },
+        body: JSON.stringify({
+          items: stored.map(({ internalId }) => ({
+            id: internalId,
+            html: secondPage,
+          })),
+        }),
+      }),
+    );
+    expect(response.status).toBe(507);
+  } finally {
+    capacity.mockRestore();
+  }
+  expect(files()).toEqual(before);
+  for (const name of before)
+    expect(
+      fs.readFileSync(path.join(dbPath + ".visualizations", name), "utf8"),
+    ).toBe(firstPage);
+  expect(
+    (await getInboxPayload()).emails[0].items.map(
+      (item) => item.visualizationRequested,
+    ),
+  ).toEqual([true, true]);
+});

@@ -1,11 +1,7 @@
 import { createHash } from "node:crypto";
 import { API_OPERATIONS, portableContract } from "@/lib/api/contracts";
 import { authenticateApiKey, type ApiKeyInfo } from "@/lib/api/keys";
-import {
-  readBoundedJson,
-  RequestSizeError,
-  VISUALIZATION_REQUEST_BYTES,
-} from "@/lib/api/security";
+import { readBoundedJson, RequestSizeError } from "@/lib/api/security";
 
 type Context = {
   params: Promise<Record<string, string>>;
@@ -61,9 +57,7 @@ export function apiOperation(
             request.body
               ? await readBoundedJson(
                   request,
-                  id === "ingest" || id === "item-visualization"
-                    ? VISUALIZATION_REQUEST_BYTES
-                    : 2048,
+                  op.maxBodyBytes ?? 2048,
                   op.body.safeParse(undefined).success,
                   id === "ingest",
                 )

@@ -27,6 +27,7 @@
       "path": "/api/v1/ingest",
       "summary": "Import one email and its items",
       "scope": "ingest",
+      "maxBodyBytes": 25165824,
       "body": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "object",
@@ -445,6 +446,7 @@
       "path": "/api/items/{id}/visualization",
       "summary": "Upload or replace an article visualization",
       "scope": "ingest",
+      "maxBodyBytes": 25165824,
       "body": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "object",
@@ -480,6 +482,57 @@
           }
         },
         "required": ["id"]
+      }
+    },
+    {
+      "id": "items-visualizations",
+      "command": "items visualizations",
+      "method": "PUT",
+      "path": "/api/items/visualizations",
+      "summary": "Upload or replace a batch of article visualizations atomically",
+      "scope": "ingest",
+      "maxBodyBytes": 25165824,
+      "body": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "items": {
+            "minItems": 1,
+            "maxItems": 200,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "html": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 8388608
+                },
+                "id": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": ["html", "id"],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": ["items"],
+        "additionalProperties": false
+      },
+      "query": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "requested": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1
+          }
+        },
+        "additionalProperties": false
       }
     },
     {
