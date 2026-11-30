@@ -29,9 +29,25 @@ export function visualizationState(
   };
 }
 
-export function setVisualization(id: number, html: string) {
+export class VisualizationRequestClosed extends Error {}
+
+export function setVisualization(
+  id: number,
+  html: string,
+  requireRequest = false,
+) {
   const db = getSqlite();
   return withVisualizationWrites(db, (save) => {
+    if (requireRequest) {
+      const row = db
+        .prepare("SELECT visualization_requested FROM items WHERE id = ?")
+        .get(id) as { visualization_requested: number } | undefined;
+      if (!row) return null;
+      if (!row.visualization_requested)
+        throw new VisualizationRequestClosed(
+          "Visualization request was cancelled or already fulfilled",
+        );
+    }
     if (!save(id, html)) return null;
     return {
       id,

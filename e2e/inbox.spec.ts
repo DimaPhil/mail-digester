@@ -834,7 +834,9 @@ test("visualization requests survive reload, export selected IDs and open the co
     name: "Agent prompt for all requested stories",
   });
   await expect(prompt).toHaveValue(new RegExp(`Item IDs: ${item.id}\\.`));
-  await expect(prompt).toHaveValue(/mail-digester item visualization --id/);
+  await expect(prompt).toHaveValue(
+    /mail-digester item visualization --id .* --requested 1/,
+  );
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.getByRole("button", { name: "Copy agent prompt" }).click();
   await expect(page.getByRole("status")).toHaveText("Prompt copied.");
@@ -852,7 +854,7 @@ test("visualization requests survive reload, export selected IDs and open the co
   const uploaded = await request.put(`/api/items/${item.id}/visualization`, {
     headers: ingestHeaders,
     data: {
-      html: "<!doctype html><title>Source</title><h1>Visualized article</h1>",
+      html: '<!doctype html><title>Source</title><h1>Visualized article</h1><img alt="Figure" src="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%2220%22 height=%2210%22/%3E"><details><summary>Figure notes</summary>Sample data</details><script>document.title = "Script ran"</script>',
     },
   });
   expect(uploaded.ok()).toBe(true);
@@ -860,7 +862,15 @@ test("visualization requests survive reload, export selected IDs and open the co
   await expect(toggle).toHaveAttribute("aria-pressed", "false");
   const tabOpened = page.waitForEvent("popup");
   await card.getByRole("link", { name: "Open visualization" }).click();
+  const reader = await tabOpened;
   await expect(
-    (await tabOpened).getByRole("heading", { name: "Visualized article" }),
+    reader.getByRole("heading", { name: "Visualized article" }),
   ).toBeVisible();
+  await expect(reader).toHaveTitle("Source");
+  await expect(reader.getByRole("img", { name: "Figure" })).toHaveJSProperty(
+    "naturalWidth",
+    20,
+  );
+  await reader.getByText("Figure notes").click();
+  await expect(reader.getByText("Sample data")).toBeVisible();
 });

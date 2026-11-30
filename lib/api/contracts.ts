@@ -129,6 +129,9 @@ export const API_OPERATIONS: Operation[] = [
     scope: "ingest",
     params: itemId,
     body: visualizationSchema,
+    query: z
+      .object({ requested: z.coerce.number().int().min(1).max(1).optional() })
+      .strict(),
   },
   {
     id: "item-visualization-request",

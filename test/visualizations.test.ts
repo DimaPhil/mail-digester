@@ -201,3 +201,31 @@ it("serves only the stored item in a sandbox and enforces explicit credentials",
     (await read(String(id), { authorization: "Bearer unknown" })).status,
   ).toBe(401);
 });
+
+it("reports a committed replacement when reclamation must retry on restart", async () => {
+  const { ingest, ingestSchema } = await import("@/lib/api/ingest");
+  const { getSqlite } = await import("@/lib/db");
+  const { setVisualization } = await import("@/lib/visualization");
+  const id = ingest(ingestSchema.parse(issue)).items[0].internalId;
+  const unlink = vi.spyOn(fs, "rmSync").mockImplementationOnce(() => {
+    throw new Error("temporary filesystem error");
+  });
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    expect(setVisualization(id, secondPage)?.visualizationRequested).toBe(
+      false,
+    );
+    expect(warn).toHaveBeenCalledOnce();
+  } finally {
+    unlink.mockRestore();
+    warn.mockRestore();
+  }
+  expect(files()).toHaveLength(2);
+  getSqlite().close();
+  delete globalThis.__mailDigesterDb;
+  getSqlite();
+  expect(files()).toHaveLength(1);
+  expect(
+    fs.readFileSync(path.join(dbPath + ".visualizations", files()[0]), "utf8"),
+  ).toBe(secondPage);
+});

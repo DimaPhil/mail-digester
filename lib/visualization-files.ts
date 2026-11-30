@@ -78,8 +78,14 @@ export function withVisualizationWrites<T>(
       throw new StorageCapacityError("Insufficient space for visualization");
     throw error;
   } finally {
-    if (candidates.size)
-      db.transaction(() => removeUnused(db, candidates)).immediate();
+    if (candidates.size) {
+      try {
+        db.transaction(() => removeUnused(db, candidates)).immediate();
+      } catch {
+        // The write outcome is final. Startup retries reclamation under the same lock.
+        console.warn("Visualization file cleanup deferred until restart");
+      }
+    }
   }
 }
 

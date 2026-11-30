@@ -38,7 +38,8 @@ test("CLI executes every active REST operation, persists login, and records agen
       data: { name: "Synthetic CLI admin", scopes: contract.scopes },
     });
     expect(bootstrap.status()).toBe(201);
-    key = (await bootstrap.json()).key;
+    const adminKey = (await bootstrap.json()).key;
+    key = adminKey;
     const loggedIn = run("auth login");
     expect(loggedIn.loggedIn).toBe(true);
     expect(JSON.stringify(loggedIn)).not.toContain(key);
@@ -114,7 +115,14 @@ test("CLI executes every active REST operation, persists login, and records agen
     ).toBe(true);
     fs.writeFileSync(pagePath, "<!doctype html><h1>Revised figure</h1>");
     expect(
-      run("item visualization", ["--id", id, "--page", pagePath]).item,
+      run("item visualization", [
+        "--id",
+        id,
+        "--requested",
+        "1",
+        "--page",
+        pagePath,
+      ]).item,
     ).toMatchObject({
       id: Number(id),
       visualizationUrl: importedItem.visualizationUrl,
@@ -122,6 +130,36 @@ test("CLI executes every active REST operation, persists login, and records agen
     });
     const revised = await request.get(importedItem.visualizationUrl);
     expect(await revised.text()).toContain("Revised figure");
+
+    const queuedUpload = (html: string) =>
+      request.put(`/api/items/${id}/visualization?requested=1`, {
+        headers: { authorization: "Bearer " + adminKey },
+        data: { html },
+      });
+    run("item visualization-request", ["--id", id, "--requested", "true"]);
+    run("item visualization-request", ["--id", id, "--requested", "false"]);
+    const cancelled = await queuedUpload("<h1>Cancelled work</h1>");
+    expect(cancelled.status()).toBe(409);
+    expect((await cancelled.json()).code).toBe("VISUALIZATION_REQUEST_CLOSED");
+    expect(
+      await (await request.get(importedItem.visualizationUrl)).text(),
+    ).toContain("Revised figure");
+
+    run("item visualization-request", ["--id", id, "--requested", "true"]);
+    const pages = ["<h1>First agent</h1>", "<h1>Second agent</h1>"];
+    const competing = await Promise.all(pages.map(queuedUpload));
+    expect(competing.map((response) => response.status()).sort()).toEqual([
+      200, 409,
+    ]);
+    const winner = pages[competing.findIndex((response) => response.ok())];
+    expect(
+      await (await request.get(importedItem.visualizationUrl)).text(),
+    ).toBe(winner);
+    // An explicit manual upload can still replace a page without a request.
+    expect(
+      run("item visualization", ["--id", id, "--page", pagePath]).item
+        .visualizationRequested,
+    ).toBe(false);
     expect(
       (
         await request.put(`/api/items/${id}/visualization`, {

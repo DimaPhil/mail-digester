@@ -458,6 +458,18 @@
         "required": ["html"],
         "additionalProperties": false
       },
+      "query": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "requested": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1
+          }
+        },
+        "additionalProperties": false
+      },
       "params": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "object",
