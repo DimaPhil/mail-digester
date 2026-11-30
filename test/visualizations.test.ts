@@ -220,7 +220,7 @@ it("reports a committed replacement when reclamation must retry on restart", asy
   const { getSqlite } = await import("@/lib/db");
   const { setVisualization } = await import("@/lib/visualization");
   const id = ingest(ingestSchema.parse(issue)).items[0].internalId;
-  const unlink = vi.spyOn(fs, "rmSync").mockImplementationOnce(() => {
+  const unlink = vi.spyOn(fs, "rmSync").mockImplementation(() => {
     throw new Error("temporary filesystem error");
   });
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -229,6 +229,14 @@ it("reports a committed replacement when reclamation must retry on restart", asy
       false,
     );
     expect(warn).toHaveBeenCalledOnce();
+    getSqlite().close();
+    delete globalThis.__mailDigesterDb;
+    const { getInboxPayload } = await import("@/lib/inbox/service");
+    expect((await getInboxPayload()).emails[0].items[0].visualizationUrl).toBe(
+      "/visualizations/" + id,
+    );
+    const { readVisualizationFile } = await import("@/lib/visualization-files");
+    expect(readVisualizationFile(getSqlite(), id)).toBe(secondPage);
   } finally {
     unlink.mockRestore();
     warn.mockRestore();

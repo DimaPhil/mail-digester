@@ -25,16 +25,24 @@ function removeUnused(db: Database.Database, names: Iterable<string>) {
     "SELECT 1 FROM items WHERE visualization_file = ?",
   );
   for (const name of names) {
-    if (filePattern.test(name) && !referenced.get(name))
+    if (!filePattern.test(name) || referenced.get(name)) continue;
+    try {
       fs.rmSync(path.join(directory(db), name), { force: true });
+    } catch {
+      console.warn("Could not remove unused visualization", name);
+    }
   }
 }
 
 export function recoverVisualizationFiles(db: Database.Database) {
-  db.transaction(() => {
-    const dir = directory(db);
-    if (fs.existsSync(dir)) removeUnused(db, fs.readdirSync(dir));
-  }).immediate();
+  try {
+    db.transaction(() => {
+      const dir = directory(db);
+      if (fs.existsSync(dir)) removeUnused(db, fs.readdirSync(dir));
+    }).immediate();
+  } catch {
+    console.warn("Could not reclaim unused visualizations on startup");
+  }
 }
 
 export function withVisualizationWrites<T>(
