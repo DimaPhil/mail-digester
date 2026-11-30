@@ -107,11 +107,11 @@ An origin not already stored is ingested normally. The service never contacts Gm
 
 Issue bodies without visualizations keep their 512,000-byte limit. With visualizations, the remaining article JSON must fit 512,000 bytes and the complete wire body must fit 24 MiB, including without Content-Length. Runtime checks supplement the schema: configured collections, unique item IDs, safe control characters, and public HTTP(S) URLs without credentials or nonstandard ports. Local/internal destinations and private/reserved literal IPs are rejected. Text is rendered escaped. DNS is not resolved; a reader-opened external website can still redirect the browser.
 
-Statuses: `200` replay/mapping; `201` new items; `400` invalid input; `401` wrong/missing/revoked key; `403` missing permission or disabled source; `409` identity conflict; `503` invalid legacy token initialization configuration.
+Statuses: `200` replay/mapping; `201` new items; `400` invalid input; `401` wrong/missing/revoked key; `403` missing permission or disabled source; `409` identity conflict; `413` request size limit; `500` unexpected ingestion failure; `503` invalid legacy token initialization configuration; `507` insufficient storage.
 
 ## Article visualizations
 
-Send an optional `visualization` object on each item in the ingest POST. Its `html` field contains the self-contained HTML document as a JSON string, including any embedded image data URLs. A file path cannot be read by the server. The page is part of the original ingest replay identity. Replaying the original POST preserves a later replacement.
+Send an optional `visualization` object on each item in the ingest POST. Its `html` field contains the self-contained HTML document as a JSON string, including any embedded image data URLs. A file path cannot be read by the server. The page is part of the original ingest replay identity. Replaying the original POST preserves a later replacement. Items submitted with a page include their relative `visualizationUrl` in the response.
 
 To add or replace a visualization later, send `PUT /api/items/:id/visualization` with an ingest-scoped Bearer key and body `{"html":"<!doctype html><html>…</html>"}`. Use the internal numeric item ID. A successful write clears the request flag and returns `{item:{id,visualizationUrl,visualizationRequested}}`. The reader URL stays the same across replacements. Each document accepts up to 8 MiB of UTF-8 HTML. The reader supports inline styles, figures and fonts embedded as data URLs, and native HTML controls. Browser sandboxing disables scripts and remote resources. Open the returned URL in the same private browser used for the reader.
 

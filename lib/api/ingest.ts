@@ -201,6 +201,14 @@ export function ingest(input: IngestInput) {
     }
     let created = 0;
     const result = input.items.map((item) => {
+      const resultFor = (internalId: number, created: boolean) => ({
+        id: item.id,
+        internalId,
+        created,
+        ...(item.visualization && {
+          visualizationUrl: `/visualizations/${internalId}`,
+        }),
+      });
       const contentHash = hash(item);
       const old = db
         .prepare(
@@ -212,11 +220,7 @@ export function ingest(input: IngestInput) {
       if (old) {
         if (old.content_hash !== contentHash)
           throw new IngestConflict("Item content differs from the stored item");
-        return {
-          id: item.id,
-          internalId: old.internal_item_id,
-          created: false,
-        };
+        return resultFor(old.internal_item_id, false);
       }
       if (item.legacyItemId) {
         const legacy = db
@@ -264,7 +268,7 @@ export function ingest(input: IngestInput) {
           );
         if (item.visualization)
           saveVisualization(legacy.id, item.visualization.html);
-        return { id: item.id, internalId: legacy.id, created: false };
+        return resultFor(legacy.id, false);
       }
       const legacyMessage = db
         .prepare("SELECT provider FROM emails WHERE id = ?")
@@ -321,7 +325,7 @@ export function ingest(input: IngestInput) {
       if (item.visualization)
         saveVisualization(internalId, item.visualization.html);
       created++;
-      return { id: item.id, internalId, created: true };
+      return resultFor(internalId, true);
     });
     if (created)
       db.prepare(

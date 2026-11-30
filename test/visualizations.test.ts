@@ -45,8 +45,10 @@ it("preserves the replacement and reader request across ingest replays and resta
   const { setVisualization, setVisualizationRequested } =
     await import("@/lib/visualization");
   const payload = ingestSchema.parse(issue);
-  const id = ingest(payload).items[0].internalId;
+  const created = ingest(payload).items[0];
+  const id = created.internalId;
   const url = "/visualizations/" + id;
+  expect(created.visualizationUrl).toBe(url);
   expect(files()).toHaveLength(1);
   setVisualizationRequested(id, true);
   expect(setVisualization(id, secondPage)).toMatchObject({
@@ -56,7 +58,7 @@ it("preserves the replacement and reader request across ingest replays and resta
   const afterPut = files();
   expect(afterPut).toHaveLength(1);
   setVisualizationRequested(id, true);
-  expect(ingest(payload).createdItems).toBe(0);
+  expect(ingest(payload).items[0]).toEqual({ ...created, created: false });
   expect(files()).toEqual(afterPut);
   expect(
     fs.readFileSync(path.join(dbPath + ".visualizations", afterPut[0]), "utf8"),
@@ -193,13 +195,24 @@ it("serves only the stored item in a sandbox and enforces explicit credentials",
   const page = await read(String(id));
   expect(await page.text()).toBe(firstPage);
   expect(page.headers.get("Content-Type")).toContain("text/html");
-  expect(page.headers.get("Content-Security-Policy")).toContain("sandbox;");
+  const sandbox = page.headers.get("Content-Security-Policy")?.split(";")[0];
+  expect(sandbox).toBe("sandbox allow-popups allow-popups-to-escape-sandbox");
+  expect(page.headers.get("Cross-Origin-Opener-Policy")).toBe("same-origin");
   expect(page.headers.get("Cache-Control")).toContain("no-store");
   expect((await read("99999")).status).toBe(404);
   expect((await read("1.5")).status).toBe(404);
   expect(
     (await read(String(id), { authorization: "Bearer unknown" })).status,
   ).toBe(401);
+  fs.unlinkSync(path.join(dbPath + ".visualizations", files()[0]));
+  const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    const unavailable = await read(String(id));
+    expect(unavailable.status).toBe(503);
+    expect(await unavailable.text()).toContain("upload a replacement");
+  } finally {
+    warning.mockRestore();
+  }
 });
 
 it("reports a committed replacement when reclamation must retry on restart", async () => {
@@ -228,4 +241,35 @@ it("reports a committed replacement when reclamation must retry on restart", asy
   expect(
     fs.readFileSync(path.join(dbPath + ".visualizations", files()[0]), "utf8"),
   ).toBe(secondPage);
+});
+
+it("rejects changing or omitting the original visualization on a POST replay", async () => {
+  const token = "synthetic-visualization-ingest";
+  vi.stubEnv("MAIL_DIGESTER_INGEST_TOKEN", token);
+  const { POST } = await import("@/app/api/v1/ingest/route");
+  const post = (item: {
+    id: string;
+    title: string;
+    visualization?: { html: string };
+  }) =>
+    POST(
+      new Request("http://localhost/api/v1/ingest", {
+        method: "POST",
+        body: JSON.stringify({ ...issue, items: [item] }),
+        headers: {
+          authorization: "Bearer " + token,
+          "content-type": "application/json",
+        },
+      }),
+    );
+  expect((await post(story)).status).toBe(201);
+  expect((await post({ id: story.id, title: story.title })).status).toBe(409);
+  expect(
+    (await post({ ...story, visualization: { html: secondPage } })).status,
+  ).toBe(409);
+  const replay = await post(story);
+  expect(replay.status).toBe(200);
+  expect((await replay.json()).items[0].visualizationUrl).toBe(
+    "/visualizations/1",
+  );
 });
