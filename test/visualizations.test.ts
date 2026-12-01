@@ -332,3 +332,51 @@ it("restores every file and selection when a later bulk PUT entry runs out of sp
     ),
   ).toEqual([true, true]);
 });
+
+it("removes the stored file and update request while preserving later selections on retry and replay", async () => {
+  const { ingest, ingestSchema } = await import("@/lib/api/ingest");
+  const { removeVisualization, setVisualization, setVisualizationRequested } =
+    await import("@/lib/visualization");
+  const payload = ingestSchema.parse(issue);
+  const id = ingest(payload).items[0].internalId;
+  setVisualizationRequested(id, true);
+  expect(removeVisualization(id)).toEqual({
+    id,
+    visualizationUrl: null,
+    visualizationRequested: false,
+  });
+  expect(files()).toEqual([]);
+  setVisualizationRequested(id, true);
+  expect(removeVisualization(id)?.visualizationRequested).toBe(true);
+  expect(ingest(payload).items[0]).toEqual({
+    id: story.id,
+    internalId: id,
+    created: false,
+  });
+  expect(files()).toEqual([]);
+  expect(setVisualization(id, secondPage, true)?.visualizationUrl).toBe(
+    "/visualizations/" + id,
+  );
+  expect(removeVisualization(id + 1)).toBeNull();
+});
+
+it("keeps the current page and pending update when deletion rolls back", async () => {
+  const { ingest, ingestSchema } = await import("@/lib/api/ingest");
+  const { getSqlite } = await import("@/lib/db");
+  const { removeVisualization, setVisualizationRequested } =
+    await import("@/lib/visualization");
+  const { getInboxPayload } = await import("@/lib/inbox/service");
+  const id = ingest(ingestSchema.parse(issue)).items[0].internalId;
+  const before = files();
+  setVisualizationRequested(id, true);
+  getSqlite().exec(
+    "CREATE TRIGGER reject_delete BEFORE UPDATE OF visualization_file ON items WHEN NEW.visualization_file IS NULL BEGIN SELECT RAISE(ABORT, 'synthetic failure'); END",
+  );
+  expect(() => removeVisualization(id)).toThrow("synthetic failure");
+  expect(files()).toEqual(before);
+  expect((await getInboxPayload()).emails[0].items[0]).toMatchObject({
+    id,
+    visualizationUrl: "/visualizations/" + id,
+    visualizationRequested: true,
+  });
+});

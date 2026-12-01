@@ -201,26 +201,38 @@ export function ingest(input: IngestInput) {
     }
     let created = 0;
     const result = input.items.map((item) => {
-      const resultFor = (internalId: number, created: boolean) => ({
+      const resultFor = (
+        internalId: number,
+        created: boolean,
+        hasVisualization = Boolean(item.visualization),
+      ) => ({
         id: item.id,
         internalId,
         created,
-        ...(item.visualization && {
+        ...(hasVisualization && {
           visualizationUrl: `/visualizations/${internalId}`,
         }),
       });
       const contentHash = hash(item);
       const old = db
         .prepare(
-          "SELECT internal_item_id, content_hash FROM ingestion_items WHERE source_id = ? AND message_id = ? AND item_id = ?",
+          "SELECT internal_item_id, content_hash, items.visualization_file FROM ingestion_items JOIN items ON items.id = internal_item_id WHERE source_id = ? AND message_id = ? AND item_id = ?",
         )
         .get(input.source.id, input.message.id, item.id) as
-        | { internal_item_id: number; content_hash: string }
+        | {
+            internal_item_id: number;
+            content_hash: string;
+            visualization_file: string | null;
+          }
         | undefined;
       if (old) {
         if (old.content_hash !== contentHash)
           throw new IngestConflict("Item content differs from the stored item");
-        return resultFor(old.internal_item_id, false);
+        return resultFor(
+          old.internal_item_id,
+          false,
+          Boolean(item.visualization && old.visualization_file),
+        );
       }
       if (item.legacyItemId) {
         const legacy = db

@@ -148,7 +148,12 @@ export function InboxClient({ initialData }: { initialData: InboxPayload }) {
       if (version === refreshVersion.current) setRefreshing(false);
     }
   }
-  async function action(item: ReadingItem, name: string, body?: unknown) {
+  async function action(
+    item: ReadingItem,
+    name: string,
+    body?: unknown,
+    method: "POST" | "PUT" | "DELETE" = "POST",
+  ) {
     // ponytail: serialize reader mutations; use per-item queues if parallel actions matter.
     if (pending.current) return false;
     pending.current = true;
@@ -162,7 +167,7 @@ export function InboxClient({ initialData }: { initialData: InboxPayload }) {
         ? "?compact=1"
         : "";
       const r = await fetch(`/api/items/${item.id}/${name}${compact}`, {
-        method: name === "visualization-request" ? "PUT" : "POST",
+        method,
         headers: { "Content-Type": "application/json" },
         body: body ? JSON.stringify(body) : undefined,
       });
@@ -174,6 +179,7 @@ export function InboxClient({ initialData }: { initialData: InboxPayload }) {
           "unresolve",
           "preference",
           "visualization-request",
+          "visualization",
         ].includes(name)
       ) {
         const result = await r.json();
@@ -472,13 +478,33 @@ export function InboxClient({ initialData }: { initialData: InboxPayload }) {
                       <span className="muted">Newsletter</span>
                     )}
                     {item.visualizationUrl && (
-                      <a
-                        href={item.visualizationUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                      >
-                        Open visualization <ArrowUpRight size={16} />
-                      </a>
+                      <>
+                        <a
+                          href={item.visualizationUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          Open visualization <ArrowUpRight size={16} />
+                        </a>
+                        <button
+                          className="text-button"
+                          disabled={busy !== null}
+                          aria-label={`Remove visualization: ${item.title}`}
+                          onClick={() => {
+                            const message = `Permanently remove the visualization for “${item.title}”?${item.visualizationRequested ? " This also cancels the pending request." : ""}`;
+                            if (window.confirm(message)) {
+                              void action(
+                                item,
+                                "visualization",
+                                { confirm: true },
+                                "DELETE",
+                              );
+                            }
+                          }}
+                        >
+                          Remove visualization
+                        </button>
+                      </>
                     )}
                     <button
                       className="text-button visualization-toggle"
@@ -493,9 +519,14 @@ export function InboxClient({ initialData }: { initialData: InboxPayload }) {
                       }
                       disabled={busy !== null}
                       onClick={() =>
-                        action(item, "visualization-request", {
-                          requested: !item.visualizationRequested,
-                        })
+                        action(
+                          item,
+                          "visualization-request",
+                          {
+                            requested: !item.visualizationRequested,
+                          },
+                          "PUT",
+                        )
                       }
                     >
                       <PanelsTopLeft size={14} />

@@ -65,6 +65,14 @@ Bulk PUT uses numeric internal item IDs and publishes the whole batch together. 
 
 Uploads require the ingest permission. Success returns the stable URL for each item and clears its request. Selection uses the items permission and can be cancelled with `--requested false`. A failed upload leaves the previous page and request in place. After a transport failure, retry a queued upload with `--requested 1`. A 409 with code `VISUALIZATION_REQUEST_CLOSED` means the user cancelled the request or a page was already published. Re-read the inbox, report the current state and stop for that item. If the server returns 507, keep the request selected and report the storage issue.
 
+When the user explicitly asks to remove a published visualization, use its numeric article ID and confirm the removal.
+
+```bash
+mail-digester item visualization-remove --id 123 --confirm true
+```
+
+This requires the ingest permission. Removing the page clears any pending request to replace it. Check for `item.visualizationUrl: null` in the result. The article and reading history remain. Cancelling a generation request alone uses `item visualization-request --requested false` and keeps the current page. Backups taken before removal can still contain the HTML.
+
 ## Feedback and keys
 
 ```bash

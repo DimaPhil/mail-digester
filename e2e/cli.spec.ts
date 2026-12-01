@@ -270,6 +270,79 @@ test("CLI executes every active REST operation, persists login, and records agen
       bulkBody.items[1].html,
     );
 
+    const removal = "item visualization-remove";
+    const deletePath = `/api/items/${secondId}/visualization`;
+    expect(() => run(removal, ["--id", String(secondId)])).toThrow(
+      /Missing --confirm/,
+    );
+    expect(
+      (
+        await request.delete(deletePath, {
+          headers: authorized,
+          data: { confirm: false },
+        })
+      ).status(),
+    ).toBe(400);
+    const readerKey = run("keys create", [
+      "--name",
+      "Synthetic removal reader",
+      "--scopes",
+      "items",
+    ]).key;
+    expect(
+      (
+        await request.delete(deletePath, {
+          headers: { authorization: "Bearer " + readerKey },
+          data: { confirm: true },
+        })
+      ).status(),
+    ).toBe(403);
+    expect(
+      (
+        await request.delete(deletePath, {
+          headers: { origin: "https://other.example" },
+          data: { confirm: true },
+        })
+      ).status(),
+    ).toBe(403);
+    expect(await (await request.get(secondViewer)).text()).toBe(
+      bulkBody.items[1].html,
+    );
+
+    run("item visualization-request", [
+      "--id",
+      String(secondId),
+      "--requested",
+      "true",
+    ]);
+    const confirmed = ["--id", String(secondId), "--confirm", "true"];
+    expect(run(removal, confirmed).item).toEqual({
+      id: secondId,
+      visualizationUrl: null,
+      visualizationRequested: false,
+    });
+    expect((await request.get(secondViewer)).status()).toBe(404);
+    run("item visualization-request", [
+      "--id",
+      String(secondId),
+      "--requested",
+      "true",
+    ]);
+    expect(run(removal, confirmed).item).toEqual({
+      id: secondId,
+      visualizationUrl: null,
+      visualizationRequested: true,
+    });
+    run("item visualization-request", [
+      "--id",
+      String(secondId),
+      "--requested",
+      "false",
+    ]);
+    expect(
+      await (await request.get(importedItem.visualizationUrl)).text(),
+    ).toBe(bulkBody.items[0].html);
+
     expect(importedItem).toMatchObject({
       interestStatus: "not_interesting",
       interestReason: "Synthetic uploader decision",

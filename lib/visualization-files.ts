@@ -47,7 +47,10 @@ export function recoverVisualizationFiles(db: Database.Database) {
 
 export function withVisualizationWrites<T>(
   db: Database.Database,
-  operation: (save: (id: number, html: string) => boolean) => T,
+  operation: (
+    save: (id: number, html: string) => boolean,
+    reclaimAfterWrite: (name: string) => void,
+  ) => T,
 ): T {
   const candidates = new Set<string>();
   function save(id: number, html: string) {
@@ -76,7 +79,9 @@ export function withVisualizationWrites<T>(
     return true;
   }
   try {
-    return db.transaction(() => operation(save)).immediate();
+    return db
+      .transaction(() => operation(save, (name) => candidates.add(name)))
+      .immediate();
   } catch (error) {
     if (
       error instanceof Error &&

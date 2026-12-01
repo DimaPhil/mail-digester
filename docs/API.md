@@ -111,7 +111,7 @@ Statuses: `200` replay/mapping; `201` new items; `400` invalid input; `401` wron
 
 ## Article visualizations
 
-Send an optional `visualization` object on each item in the ingest POST. Its `html` field contains the self-contained HTML document as a JSON string, including any embedded image data URLs. A file path cannot be read by the server. The page is part of the original ingest replay identity. Replaying the original POST preserves a later replacement. Items submitted with a page include their relative `visualizationUrl` in the response.
+Send an optional `visualization` object on each item in the ingest POST. Its `html` field contains the self-contained HTML document as a JSON string, including any embedded image data URLs. A file path cannot be read by the server. The page is part of the original ingest replay identity. Replaying the original POST preserves a later replacement or removal. Items submitted with a page include their relative `visualizationUrl` in the response when a page is still available.
 
 To add or replace a visualization later, send `PUT /api/items/:id/visualization` with an ingest-scoped Bearer key and body `{"html":"<!doctype html><html>…</html>"}`. Use the internal numeric item ID. A successful write clears the request flag and returns `{item:{id,visualizationUrl,visualizationRequested}}`. The reader URL stays the same across replacements. Each document accepts up to 8 MiB of UTF-8 HTML. The reader supports inline styles, figures and fonts embedded as data URLs, and native HTML controls. Browser sandboxing disables scripts and remote resources. Open the returned URL in the same private browser used for the reader.
 
@@ -120,6 +120,10 @@ To publish multiple existing articles, send `PUT /api/items/visualizations` with
 Queued agents add `?requested=1` to the upload URL. The server checks the selection in the same transaction that publishes the page. A cancellation or an earlier agent's successful upload returns 409 with `code: "VISUALIZATION_REQUEST_CLOSED"`. After a lost response, retry with the same condition. If the request has closed, re-read the inbox and report its current state. Leave the condition off for an explicitly requested manual replacement.
 
 To select an article for generation or cancel the selection, send `PUT /api/items/:id/visualization-request` with `{"requested":true}` or `{"requested":false}`. This accepts the private browser or an items-scoped key and returns the same item fields. Selection and uploads do not change reading state or emit engagement. The reader exports a prompt for the selected IDs. An external agent fetches their current inbox records, generates the pages and uploads the results.
+
+To remove a published page, send `DELETE /api/items/:id/visualization` with the JSON body `{"confirm":true}`. The private browser or an ingest-scoped key can remove it. Missing or false confirmation returns 400. Success returns `{item:{id,visualizationUrl:null,visualizationRequested:false}}`. The former viewer URL returns 404, and the article and its reading history remain available. Removal also cancels any pending request to replace that page. Repeating DELETE after the page is gone succeeds and preserves any subsequent selection for generation.
+
+The service removes the live HTML file after committing the change. If file cleanup fails, the page stays unavailable and the service retries cleanup on startup. Existing backups can still contain the page. Restoring a backup from before removal can make it available again.
 
 A missing item returns 404. Invalid content returns 400. A request exceeding the wire or article-data budget returns 413. Insufficient storage returns 507. An unsuccessful replacement keeps the current visualization. The [agent skill](../skills/mail-digester/SKILL.md#visual-digests) includes CLI examples for packing a local page and its assets.
 
