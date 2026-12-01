@@ -485,6 +485,38 @@
       }
     },
     {
+      "id": "item-visualization-remove",
+      "command": "item visualization-remove",
+      "method": "DELETE",
+      "path": "/api/items/{id}/visualization",
+      "summary": "Remove an article visualization and cancel its pending update",
+      "scope": "ingest",
+      "browser": true,
+      "body": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "confirm": {
+            "type": "boolean",
+            "const": true
+          }
+        },
+        "required": ["confirm"],
+        "additionalProperties": false
+      },
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^\\d+$"
+          }
+        },
+        "required": ["id"]
+      }
+    },
+    {
       "id": "items-visualizations",
       "command": "items visualizations",
       "method": "PUT",

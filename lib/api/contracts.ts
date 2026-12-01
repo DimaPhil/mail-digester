@@ -74,7 +74,7 @@ export type BulkVisualizationInput = z.infer<typeof bulkVisualizationSchema>;
 type Operation = {
   id: string;
   command: string;
-  method: "GET" | "POST" | "PUT";
+  method: "GET" | "POST" | "PUT" | "DELETE";
   path: string;
   summary: string;
   scope?: (typeof API_KEY_SCOPES)[number];
@@ -160,6 +160,17 @@ export const API_OPERATIONS: Operation[] = [
     body: visualizationSchema,
     query: visualizationQuery,
     maxBodyBytes: VISUALIZATION_REQUEST_BYTES,
+  },
+  {
+    id: "item-visualization-remove",
+    command: "item visualization-remove",
+    method: "DELETE",
+    path: "/api/items/{id}/visualization",
+    summary: "Remove an article visualization and cancel its pending update",
+    scope: "ingest",
+    browser: true,
+    params: itemId,
+    body: z.object({ confirm: z.literal(true) }).strict(),
   },
   {
     id: "items-visualizations",

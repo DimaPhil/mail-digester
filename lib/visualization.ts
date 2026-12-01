@@ -93,6 +93,27 @@ export function setVisualization(
   }
 }
 
+export function removeVisualization(id: number) {
+  const db = getSqlite();
+  return withVisualizationWrites(db, (_save, reclaimAfterWrite) => {
+    const row = db
+      .prepare(
+        "SELECT visualization_file, visualization_requested FROM items WHERE id = ?",
+      )
+      .get(id) as
+      | { visualization_file: string | null; visualization_requested: number }
+      | undefined;
+    if (!row) return null;
+    if (!row.visualization_file)
+      return visualizationState(id, null, Boolean(row.visualization_requested));
+    db.prepare(
+      "UPDATE items SET visualization_file = NULL, visualization_requested = 0 WHERE id = ?",
+    ).run(id);
+    reclaimAfterWrite(row.visualization_file);
+    return visualizationState(id, null, false);
+  });
+}
+
 export function setVisualizationRequested(id: number, requested: boolean) {
   const row = getSqlite()
     .prepare(

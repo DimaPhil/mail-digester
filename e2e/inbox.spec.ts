@@ -873,4 +873,33 @@ test("visualization requests survive reload, export selected IDs and open the co
   );
   await reader.getByText("Figure notes").click();
   await expect(reader.getByText("Sample data")).toBeVisible();
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  const remove = card.getByRole("button", {
+    name: `Remove visualization: ${title}`,
+  });
+  const confirmMessage = `Permanently remove the visualization for “${title}”? This also cancels the pending request.`;
+  page.once("dialog", async (dialog) => {
+    expect(dialog.type()).toBe("confirm");
+    expect(dialog.message()).toBe(confirmMessage);
+    await dialog.dismiss();
+  });
+  await remove.click();
+  await page.reload();
+  await expect(remove).toBeVisible();
+  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  expect((await reader.reload())?.status()).toBe(200);
+
+  page.once("dialog", (dialog) => dialog.accept());
+  await remove.click();
+  await expect(remove).toHaveCount(0);
+  await expect(
+    card.getByRole("link", { name: "Open visualization" }),
+  ).toHaveCount(0);
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
+  await page.reload();
+  await expect(card.getByRole("heading", { name: title })).toBeVisible();
+  await expect(remove).toHaveCount(0);
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
+  expect((await reader.reload())?.status()).toBe(404);
 });
