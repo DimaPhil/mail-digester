@@ -6,7 +6,7 @@ compatibility: Node 24 and the globally installed mail-digester CLI; Tailscale a
 
 # Mail Digester
 
-Use `mail-digester` for operations. Run `mail-digester --help` first: commands and request options come from the same contract as REST. The CLI prints JSON to stdout and failures to stderr, with a nonzero exit code. Do not rebuild API calls with curl when the CLI covers the operation.
+Use `mail-digester` for operations. Run `mail-digester --help` when you need the full list of commands and request options generated from the REST contract. The CLI prints JSON to stdout and failures to stderr, with a nonzero exit code. Do not rebuild API calls with curl when the CLI covers the operation.
 
 ## Authentication
 
@@ -61,7 +61,7 @@ mail-digester ingest --file /private/path/issue.json --visualization story-1=/pr
 mail-digester item visualization-request --id 123 --requested true
 ```
 
-Bulk PUT uses numeric internal item IDs and publishes the whole batch together. With `--requested 1`, every ID must still be selected. On a closed request, refresh the queue and submit the remaining selections. Split batches above 200 items or the wire limit. Omit `--requested 1` for an explicitly requested manual upload or replacement. During ingest, repeat `--visualization ITEM_ID=INDEX_HTML` for each source item ID. The CLI embeds figures from the page's adjacent `assets/` directory. Keep styles inline and use local assets or data URLs for images. The private viewer supports static HTML, inline SVG and native controls such as details. Scripts are disabled. Open the returned relative URL against the configured server, check that the published figures render, and report its full clickable URL. Each finished page can be up to 8 MiB including embedded images. Each request can carry up to 24 MiB of JSON.
+Bulk PUT uses numeric internal item IDs and publishes the whole batch together. With `--requested 1`, every ID must still be selected. On a closed request, refresh the queue and submit the remaining selections. Split batches above 200 items or the wire limit. Omit `--requested 1` for an explicitly requested manual upload or replacement. During ingest, repeat `--visualization ITEM_ID=INDEX_HTML` for each source item ID. The CLI embeds figures from the page's adjacent `assets/` directory. Keep styles inline and use local assets or data URLs for images. The private viewer supports static HTML, inline SVG and native controls such as details. Scripts are disabled. Report the full clickable URL against the configured server; when browser access is available, spot-check that published figures render without JavaScript. Each finished page can be up to 8 MiB including embedded images. Each request can carry up to 24 MiB of JSON.
 
 Uploads require the ingest permission. Success returns the stable URL for each item and clears its request. Selection uses the items permission and can be cancelled with `--requested false`. A failed upload leaves the previous page and request in place. After a transport failure, retry a queued upload with `--requested 1`. A 409 with code `VISUALIZATION_REQUEST_CLOSED` means the user cancelled the request or a page was already published. Re-read the inbox, report the current state and stop for that item. If the server returns 507, keep the request selected and report the storage issue.
 
@@ -71,7 +71,7 @@ When the user explicitly asks to remove a published visualization, use its numer
 mail-digester item visualization-remove --id 123 --confirm true
 ```
 
-This requires the ingest permission. Removing the page clears any pending request to replace it. Check for `item.visualizationUrl: null` in the result. The article and reading history remain. Cancelling a generation request alone uses `item visualization-request --requested false` and keeps the current page. Backups taken before removal can still contain the HTML.
+This requires the ingest permission. Removing the page clears any pending request to replace it. The result returns `item.visualizationUrl: null` and `item.visualizationRequested: false`. The article and reading history remain. Cancelling a generation request alone uses `item visualization-request --requested false` and keeps the current page. Backups taken before removal can still contain the HTML.
 
 ## Feedback and keys
 

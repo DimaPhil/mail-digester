@@ -10,6 +10,6 @@ When adding, changing, or removing an operation, update the shared contract, run
 
 Key secrets are generated randomly, shown once, and stored only as hashes. Import environment tokens once; revocation must persist across restart and cannot be undone by bootstrap. Rotation is transactional. Keep request authorization separate from business logic; invalid/under-scoped Bearer credentials never fall back to browser access. Browser requests remain protected by origin checks. Keyed item actions use `actor=agent`; browser actions use `actor=human`.
 
-## Required verification
+## Verification
 
-Run `npm run verify:full`. Cover key create/use/rotate/revoke and last-use timestamps, CLI command coverage and server parity, login persistence/environment precedence, global npm installation and managed skill updates/conflict preservation. Use synthetic SQLite databases and isolated `MAIL_DIGESTER_USER_HOME` directories. Never test mutations against the deployed database. Follow `docs/OPERATIONS.md` for deployment or migration; take WAL-aware backups and compare existing table values.
+This repository targets Node 24 (`.node-version`). Iterate with fast targeted checks (`npm run check`, `npx vitest run <file>`), and run `npm run verify:full` once on finished work before opening/updating a PR or deploying. Use synthetic SQLite databases and isolated `MAIL_DIGESTER_USER_HOME` directories. Never test mutations against the deployed database. Follow `docs/OPERATIONS.md` for deployment or migration; take WAL-aware backups and compare existing table values.
