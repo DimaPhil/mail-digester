@@ -172,4 +172,41 @@ describe("CLI safety and skill installation", () => {
       fs.rmSync(home, { recursive: true, force: true });
     }
   });
+  it("surfaces clear timeout errors and validates MAIL_DIGESTER_TIMEOUT_MS", async () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "mail-cli-timeout-"));
+    const pending = [];
+    const server = http.createServer((_request, response) => {
+      pending.push(response);
+    });
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const baseEnv = {
+      ...process.env,
+      MAIL_DIGESTER_USER_HOME: home,
+      MAIL_DIGESTER_URL: "http://127.0.0.1:" + server.address().port,
+    };
+    const runWithEnv = (extraEnv, ...args) =>
+      exec(process.execPath, ["cli/mail-digester.mjs", ...args], {
+        env: { ...baseEnv, ...extraEnv },
+      });
+    try {
+      await expect(
+        runWithEnv({ MAIL_DIGESTER_TIMEOUT_MS: "0" }, "health"),
+      ).rejects.toMatchObject({
+        code: 1,
+        stderr: expect.stringContaining("MAIL_DIGESTER_TIMEOUT_MS"),
+      });
+      await expect(
+        runWithEnv({ MAIL_DIGESTER_TIMEOUT_MS: "50" }, "health"),
+      ).rejects.toMatchObject({
+        code: 1,
+        stderr: expect.stringMatching(
+          /Request timed out after 50ms \(GET \/api\/health\).*MAIL_DIGESTER_TIMEOUT_MS/,
+        ),
+      });
+    } finally {
+      for (const response of pending) response.destroy();
+      await new Promise((resolve) => server.close(resolve));
+      fs.rmSync(home, { recursive: true, force: true });
+    }
+  });
 });

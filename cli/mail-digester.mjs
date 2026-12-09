@@ -134,6 +134,22 @@ async function promptKey() {
     process.stdout.write("\n");
   }
 }
+function requestTimeoutMs(op) {
+  const configured = process.env.MAIL_DIGESTER_TIMEOUT_MS;
+  if (configured !== undefined && configured !== "") {
+    const parsed = Number(configured);
+    if (
+      !/^\d+$/.test(configured) ||
+      !Number.isSafeInteger(parsed) ||
+      parsed < 1
+    )
+      throw new Error(
+        "MAIL_DIGESTER_TIMEOUT_MS must be a positive integer in milliseconds.",
+      );
+    return parsed;
+  }
+  return (op.maxBodyBytes ?? 0) > 1_000_000 ? 120_000 : 30_000;
+}
 async function call(url, op, key, body, query, params) {
   const target = new URL(
     op.path.replace(/\{(\w+)\}/g, (_match, name) =>
@@ -143,17 +159,27 @@ async function call(url, op, key, body, query, params) {
   );
   for (const [name, value] of Object.entries(query))
     target.searchParams.set(name, value);
-  const response = await fetch(target, {
-    method: op.method,
-    redirect: "error",
-    signal: AbortSignal.timeout(30_000),
-    headers: {
-      "x-mail-digester-contract": digest,
-      ...(key ? { authorization: "Bearer " + key } : {}),
-      ...(body === undefined ? {} : { "content-type": "application/json" }),
-    },
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-  });
+  const timeoutMs = requestTimeoutMs(op);
+  let response;
+  try {
+    response = await fetch(target, {
+      method: op.method,
+      redirect: "error",
+      signal: AbortSignal.timeout(timeoutMs),
+      headers: {
+        "x-mail-digester-contract": digest,
+        ...(key ? { authorization: "Bearer " + key } : {}),
+        ...(body === undefined ? {} : { "content-type": "application/json" }),
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+  } catch (error) {
+    if (error instanceof Error && error.name === "TimeoutError")
+      throw new Error(
+        `Request timed out after ${timeoutMs}ms (${op.method} ${op.path}). Set MAIL_DIGESTER_TIMEOUT_MS to increase the limit.`,
+      );
+    throw error;
+  }
   const text = await response.text();
   let data;
   try {
